@@ -777,3 +777,29 @@ button:disabled:active { transform: none; }
 .conn-dot { width: 12px; height: 12px; border-radius: 50%; flex: none; margin: 0 4px; background: #e9a646; }
 .conn-dot.open { background: #6be38a; }
 .conn-dot.reconnecting, .conn-dot.connecting { animation: pulse 1s ease-in-out infinite; }
+
+/* ---------- Startwurf ---------- */
+.start-roll .overlay-card { max-width: 420px; }
+.start-roll h2 { margin-top: 0; }
+.start-round { display: flex; flex-direction: column; gap: 6px; margin-top: 12px; }
+.start-round-title { text-align: left; }
+.start-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 62px;
+  padding: 4px 10px;
+  border-radius: 12px;
+  background: #0f1530;
+  border: 2px solid transparent;
+  transition: border-color 0.3s, background 0.3s;
+}
+.start-row.winner { border-color: var(--accent); background: #1b2547; }
+.start-name { flex: 1; text-align: left; font-weight: 600; }
+.start-row .dice { padding: 6px 10px; }
+.start-row .die3d-wrap { --size: 28px; }
+.start-wait { padding-right: 12px; }
+.start-result { margin: 16px 0 0; animation: dice-sum-in 0.4s ease-out both; }
+/* Beim Startwurf hat die 7 keine besondere Bedeutung */
+.start-row .dice.seven { background: #151c33e0; }
+.start-row .dice.seven .die3d-face .pip.on { background: radial-gradient(circle at 35% 35%, #444a63, #11152a); }

@@ -8,6 +8,8 @@ import {
 import { RESOURCES, type Resource } from '../engine/types';
 import { BoardView } from './BoardView';
 import { Dice3D } from './Dice3D';
+import { StartRollOverlay } from './StartRoll';
+import { atVeryStart } from '../engine/pacing';
 import { isSoundOn, setSoundEnabled } from './sound';
 import {
   DevCardsDialog, DiscardDialog, StealDialog, TradeDialog, TradeRespondDialog, TradeResultDialog,
@@ -143,6 +145,8 @@ export function GameScreen({ game, send, seat, aiSeats = [], offlineSeats = [], 
   const [error, setError] = useState<string | null>(null);
   const [showLog, setShowLog] = useState(false);
   const [showRules, setShowRules] = useState(false);
+  // Startwurf nur ganz zu Beginn zeigen (nicht nach einem Wiedereinstieg mitten im Spiel)
+  const [startShown, setStartShown] = useState(() => !(game.startRoll && atVeryStart(game)));
   const [dialog, setDialog] = useState<'trade' | 'dev' | null>(null);
   const [soundOn, setSoundOn] = useState(() => isSoundOn());
   const toggleSound = () => setSoundOn((on) => (setSoundEnabled(!on), !on));
@@ -515,7 +519,11 @@ export function GameScreen({ game, send, seat, aiSeats = [], offlineSeats = [], 
       {showLog && <LogDialog game={game} onClose={() => setShowLog(false)} />}
       {showRules && <RulesDialog onClose={() => setShowRules(false)} />}
 
-      {needsHandover && (
+      {!startShown && game.startRoll && atVeryStart(game) && (
+        <StartRollOverlay game={game} viewer={online ? seat : humans === 1 ? humanIds[0] : null} onDone={() => setStartShown(true)} />
+      )}
+
+      {startShown && needsHandover && (
         <div className="overlay">
           <div className="overlay-card">
             <span className="big-dot" style={{ background: me.color }} />

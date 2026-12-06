@@ -16,6 +16,21 @@ export const AI_DELAY = {
   quick: 1000,
 };
 
+/** Anzeige des Startwurfs: ein Wurf nach dem anderen, danach kurz das Ergebnis */
+export const START_ROLL_TIMING = { first: 400, each: 900, result: 2600 };
+
+/** Wie lange die Startwurf-Anzeige dauert (0, wenn es keine gibt) */
+export function startRollDuration(g: GameState): number {
+  const sr = g.startRoll;
+  if (!sr) return 0;
+  const rolls = sr.rounds.reduce((n, round) => n + round.filter(Boolean).length, 0);
+  return START_ROLL_TIMING.first + rolls * START_ROLL_TIMING.each + START_ROLL_TIMING.result;
+}
+
+/** Steht das Spiel noch ganz am Anfang (noch nichts gesetzt)? */
+export const atVeryStart = (g: GameState) =>
+  g.phase.kind === 'setup' && g.phase.step === 0 && g.phase.awaiting === 'outpost';
+
 /** Was sich das Tempo zwischen zwei KI-Aktionen merkt */
 export interface AiPace {
   turnKey: string;
@@ -33,6 +48,8 @@ export function aiDelay(g: GameState, pace: AiPace): number {
   const newTurn = pace.turnKey !== turnKeyOf(g);
   const justRolled = g.phase.kind === 'main' && g.phase.rolled && pace.lastWasRoll;
   const devPlayed = !!g.logMeta[g.log.length - 1]?.devCard;
+  // Beginnt die KI, wartet sie, bis alle den Startwurf gesehen haben
+  if (atVeryStart(g) && newTurn) return startRollDuration(g) + AI_DELAY.turnStart;
   return newTurn ? AI_DELAY.turnStart
     : devPlayed ? AI_DELAY.afterDevCard
     : justRolled ? AI_DELAY.afterRoll

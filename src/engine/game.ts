@@ -94,8 +94,16 @@ export type Phase =
   | { kind: 'main'; rolled: boolean; pending: Pending; devPlayed: boolean }
   | { kind: 'ended'; winner: number };
 
+/** Auswürfeln des Startspielers: pro Runde der Wurf jedes Beteiligten (null = nicht dabei) */
+export interface StartRoll {
+  rounds: ([number, number] | null)[][];
+  starter: number;
+}
+
 export interface GameState {
   board: Board;
+  /** Wer anfängt, wurde zu Spielbeginn ausgewürfelt */
+  startRoll?: StartRoll;
   players: Player[];
   bank: ResourceCount;
   deck: DevCardType[];
@@ -171,10 +179,39 @@ const MAIN_IDLE = (rolled: boolean, devPlayed = false): Phase => ({
   kind: 'main', rolled, pending: { kind: 'none' }, devPlayed,
 });
 
-export function createGame(configs: PlayerConfig[], seed: number): GameState {
+/**
+ * Startspieler auswürfeln: Alle würfeln mit zwei Würfeln, die höchste Augensumme beginnt.
+ * Bei Gleichstand würfeln nur die Gleichplatzierten erneut.
+ */
+export function rollForStart(n: number, rng: () => number): StartRoll {
+  const die = () => 1 + Math.floor(rng() * 6);
+  let contenders = [...Array(n).keys()];
+  const rounds: StartRoll['rounds'] = [];
+  for (;;) {
+    const round: StartRoll['rounds'][number] = Array(n).fill(null);
+    contenders.forEach((p) => (round[p] = [die(), die()]));
+    rounds.push(round);
+    const sum = (p: number) => round[p]![0] + round[p]![1];
+    const best = Math.max(...contenders.map(sum));
+    contenders = contenders.filter((p) => sum(p) === best);
+    if (contenders.length === 1) return { rounds, starter: contenders[0] };
+  }
+}
+
+export interface CreateOptions {
+  /** Startspieler fest vorgeben statt auszuwürfeln (für Tests) */
+  starter?: number;
+}
+
+export function createGame(configs: PlayerConfig[], seed: number, opts: CreateOptions = {}): GameState {
   if (configs.length < 2 || configs.length > 4) throw new GameError('2 bis 4 Spieler erforderlich');
   const n = configs.length;
-  const order = [...Array(n).keys(), ...[...Array(n).keys()].reverse()];
+  const startRoll = opts.starter === undefined ? rollForStart(n, createRng(seed ^ 0x2545f491)) : undefined;
+  const starter = opts.starter ?? startRoll!.starter;
+  // Gründung in Schlangenreihenfolge ab dem Startspieler: A B C D D C B A
+  const forward = [...Array(n).keys()].map((i) => (starter + i) % n);
+  const order = [...forward, ...[...forward].reverse()];
+  const name = (p: number) => configs[p].name;
   const bank = emptyResources();
   RESOURCES.forEach((r) => (bank[r] = BANK_START));
   return {
@@ -195,13 +232,21 @@ export function createGame(configs: PlayerConfig[], seed: number): GameState {
     routes: TOPOLOGY.edges.map(() => null),
     longestRoute: null,
     largestFleet: null,
-    current: 0,
+    startRoll,
+    current: starter,
     phase: { kind: 'setup', order, step: 0, awaiting: 'outpost', lastVertex: null },
     dice: null,
     rngState: seed ^ 0x9e3779b9,
     turn: 0,
-    log: ['Gründungsphase: Jeder setzt nacheinander eine Siedlung und eine Straße.'],
-    logMeta: [{ who: [] }],
+    log: [
+      ...(startRoll
+        ? startRoll.rounds.map((round, i) =>
+            `🎲 ${i === 0 ? 'Startwurf' : 'Stechen'}: ` +
+            round.flatMap((d, p) => (d ? [`${name(p)} ${d[0] + d[1]}`] : [])).join(', ') + '.')
+        : []),
+      `${name(starter)} beginnt. Gründungsphase: Jeder setzt nacheinander eine Siedlung und eine Straße.`,
+    ],
+    logMeta: [...(startRoll ? startRoll.rounds.map(() => ({ who: [] })) : []), { who: [] }],
   };
 }
 
@@ -606,9 +651,9 @@ export function applyAction(state: GameState, action: Action): GameState {
       phase.lastVertex = null;
       if (phase.step >= phase.order.length) {
         s.phase = MAIN_IDLE(false);
-        s.current = 0;
+        s.current = phase.order[0];
         s.turn = 1;
-        addLog(s, `Gründung abgeschlossen. ${s.players[0].name} beginnt.`);
+        addLog(s, `Gründung abgeschlossen. ${s.players[s.current].name} beginnt.`);
       } else {
         s.current = phase.order[phase.step];
       }
