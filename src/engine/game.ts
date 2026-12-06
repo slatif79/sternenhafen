@@ -107,6 +107,21 @@ export interface GameState {
   rngState: number;
   turn: number;
   log: string[];
+  /** Zu jedem Verlaufseintrag: wen er betrifft und ggf. ein Text aus Sicht dieses Spielers („du …“) */
+  logMeta: LogMeta[];
+}
+
+export interface LogMeta {
+  who: number[];
+  you?: Record<number, string>;
+  /** Ausgespielte Entwicklungskarte – die Oberfläche zeigt dazu einen Schriftzug */
+  devCard?: { player: number; card: DevCardType };
+}
+
+/** Verlaufseintrag anlegen: `who` = betroffene Spieler, `you` = persönliche Texte je Spieler */
+function addLog(s: GameState, text: string, who: number[] = [], you?: Record<number, string>, extra?: Partial<LogMeta>) {
+  s.log.push(text);
+  s.logMeta.push({ who, ...(you ? { you } : {}), ...extra });
 }
 
 export type Action =
@@ -140,7 +155,7 @@ export const RESOURCE_NAMES: Record<Resource, string> = {
 
 export const DEV_CARD_INFO: Record<DevCardType, { name: string; icon: string; text: string }> = {
   knight: { name: 'Raumjäger', icon: '🚀', text: 'Versetze das Piratenschiff und raube eine Karte.' },
-  routes: { name: 'Hyperraumtunnel', icon: '🌀', text: 'Baue 2 Raumrouten kostenlos.' },
+  routes: { name: 'Hyperraumtunnel', icon: '🌀', text: 'Baue 2 Straßen kostenlos.' },
   plenty: { name: 'Frachtfund', icon: '📦', text: 'Nimm 2 beliebige Rohstoffe aus der Bank.' },
   monopoly: { name: 'Monopol', icon: '💰', text: 'Alle anderen geben dir ihre Karten eines Rohstoffs.' },
   point: { name: 'Artefakt', icon: '🏺', text: '1 Siegpunkt (bleibt geheim bis zum Sieg).' },
@@ -179,7 +194,8 @@ export function createGame(configs: PlayerConfig[], seed: number): GameState {
     dice: null,
     rngState: seed ^ 0x9e3779b9,
     turn: 0,
-    log: ['Gründungsphase: Jeder setzt nacheinander einen Außenposten und eine Raumroute.'],
+    log: ['Gründungsphase: Jeder setzt nacheinander eine Siedlung und eine Straße.'],
+    logMeta: [{ who: [] }],
   };
 }
 
@@ -205,6 +221,24 @@ export function publicVictoryPoints(s: GameState, p: number): number {
     0,
   );
   return buildings + (s.longestRoute === p ? 2 : 0) + (s.largestFleet === p ? 2 : 0);
+}
+
+/** Aufschlüsselung der Siegpunkte (inkl. Artefakte) */
+export function victoryBreakdown(s: GameState, p: number) {
+  const own = s.buildings.filter((b) => b && b.owner === p);
+  const settlements = own.filter((b) => b!.type === 'outpost').length;
+  const cities = own.filter((b) => b!.type === 'station').length;
+  const artifacts = s.players[p].devCards.filter((c) => c.type === 'point').length;
+  const longestRoute = s.longestRoute === p ? 2 : 0;
+  const largestFleet = s.largestFleet === p ? 2 : 0;
+  return {
+    settlements,
+    cities,
+    artifacts,
+    longestRoute,
+    largestFleet,
+    total: settlements + cities * 2 + artifacts + longestRoute + largestFleet,
+  };
 }
 
 export function victoryPoints(s: GameState, p: number): number {
@@ -235,7 +269,7 @@ export function distanceOk(s: GameState, v: number): boolean {
   return !s.buildings[v] && TOPOLOGY.vertices[v].neighbors.every((n) => !s.buildings[n]);
 }
 
-/** Kann Spieler p an dieser (freien) Kante eine Route anschließen? */
+/** Kann Spieler p an dieser (freien) Kante eine Straße anschließen? */
 function routeConnects(s: GameState, p: number, edgeId: number): boolean {
   const e = TOPOLOGY.edges[edgeId];
   for (const v of [e.a, e.b]) {
@@ -330,7 +364,7 @@ export function canPlayDev(s: GameState, type: Exclude<DevCardType, 'point'>): b
   return p.devCards.some((c) => c.type === type && c.boughtTurn < s.turn);
 }
 
-/** Länge der längsten zusammenhängenden Route eines Spielers (fremde Bauten unterbrechen). */
+/** Länge der längsten zusammenhängenden Straße eines Spielers (fremde Bauten unterbrechen). */
 export function longestRouteLength(s: GameState, p: number): number {
   const own = new Set(s.routes.map((o, e) => (o === p ? e : -1)).filter((e) => e >= 0));
   if (own.size === 0) return 0;
@@ -372,7 +406,9 @@ function pay(s: GameState, p: number, cost: Partial<ResourceCount>) {
 function checkWin(s: GameState) {
   if (s.phase.kind === 'main' && victoryPoints(s, s.current) >= WIN_POINTS) {
     s.phase = { kind: 'ended', winner: s.current };
-    s.log.push(`🏆 ${s.players[s.current].name} gewinnt mit ${victoryPoints(s, s.current)} Siegpunkten!`);
+    addLog(s, `🏆 ${s.players[s.current].name} gewinnt mit ${victoryPoints(s, s.current)} Siegpunkten!`, [s.current], {
+      [s.current]: `🏆 Du gewinnst mit ${victoryPoints(s, s.current)} Siegpunkten!`,
+    });
   }
 }
 
@@ -388,10 +424,17 @@ function updateLongestRoute(s: GameState) {
   }
   if (next !== holder) {
     s.longestRoute = next;
-    s.log.push(
+    const affected = [next, holder].filter((x): x is number => x !== null);
+    const you: Record<number, string> = {};
+    if (holder !== null) you[holder] = '🛣️ Du hast die längste Straße verloren.';
+    if (next !== null) you[next] = `🛣️ Du hast jetzt die längste Straße (${lengths[next]}).`;
+    addLog(
+      s,
       next === null
-        ? 'Niemand hat mehr die längste Route.'
-        : `🛣️ ${s.players[next].name} hat jetzt die längste Route (${lengths[next]}).`,
+        ? 'Niemand hat mehr die längste Straße.'
+        : `🛣️ ${s.players[next].name} hat jetzt die längste Straße (${lengths[next]}).`,
+      affected,
+      you,
     );
   }
 }
@@ -402,7 +445,9 @@ function updateLargestFleet(s: GameState, p: number) {
   if (holder === p || k < LARGEST_FLEET_MIN) return;
   if (holder === null || k > s.players[holder].knightsPlayed) {
     s.largestFleet = p;
-    s.log.push(`🚀 ${s.players[p].name} hat jetzt die größte Flotte (${k} Raumjäger).`);
+    const you: Record<number, string> = { [p]: `🚀 Du hast jetzt die größte Flotte (${k} Raumjäger).` };
+    if (holder !== null) you[holder] = `🚀 ${s.players[p].name} hat dir die größte Flotte abgenommen.`;
+    addLog(s, `🚀 ${s.players[p].name} hat jetzt die größte Flotte (${k} Raumjäger).`, holder === null ? [p] : [p, holder], you);
   }
 }
 
@@ -437,7 +482,7 @@ export function produce(s: GameState, sum: number) {
     if (total === 0) continue;
     const receivers = demand.filter((d) => d[r] > 0).length;
     if (total > s.bank[r] && receivers > 1) {
-      s.log.push(`Die Bank hat nicht genug ${RESOURCE_NAMES[r]} – niemand erhält ${RESOURCE_NAMES[r]}.`);
+      addLog(s, `Die Bank hat nicht genug ${RESOURCE_NAMES[r]} – niemand erhält ${RESOURCE_NAMES[r]}.`);
       continue;
     }
     demand.forEach((d, p) => {
@@ -448,7 +493,7 @@ export function produce(s: GameState, sum: number) {
     });
   }
   gains.forEach((g, p) => {
-    if (totalCards(g) > 0) s.log.push(`${s.players[p].name} erhält ${describe(g)}.`);
+    if (totalCards(g) > 0) addLog(s, `${s.players[p].name} erhält ${describe(g)}.`, [p], { [p]: `Du erhältst ${describe(g)}.` });
   });
 }
 
@@ -458,7 +503,10 @@ function stealFrom(s: GameState, thief: number, victim: number) {
   const r = pool[Math.floor(random(s) * pool.length)];
   s.players[victim].resources[r]--;
   s.players[thief].resources[r]++;
-  s.log.push(`${s.players[thief].name} raubt ${s.players[victim].name} eine Karte.`);
+  addLog(s, `${s.players[thief].name} raubt ${s.players[victim].name} eine Karte.`, [thief, victim], {
+    [thief]: `Du raubst ${s.players[victim].name} 1× ${RESOURCE_NAMES[r]}.`,
+    [victim]: `${s.players[thief].name} hat dir 1× ${RESOURCE_NAMES[r]} geraubt.`,
+  });
 }
 
 /** Hat der Spieler mindestens diese Karten? */
@@ -516,12 +564,12 @@ export function applyAction(state: GameState, action: Action): GameState {
 
   switch (action.type) {
     case 'placeSetupOutpost': {
-      if (phase.kind !== 'setup' || phase.awaiting !== 'outpost') throw new GameError('Jetzt kein Außenposten möglich.');
-      if (!distanceOk(s, action.vertex)) throw new GameError('Hier darf kein Außenposten stehen.');
+      if (phase.kind !== 'setup' || phase.awaiting !== 'outpost') throw new GameError('Jetzt keine Siedlung möglich.');
+      if (!distanceOk(s, action.vertex)) throw new GameError('Hier darf keine Siedlung stehen.');
       s.buildings[action.vertex] = { owner: p, type: 'outpost' };
       phase.awaiting = 'route';
       phase.lastVertex = action.vertex;
-      s.log.push(`${name} gründet einen Außenposten.`);
+      addLog(s, `${name} gründet eine Siedlung.`, [p], { [p]: 'Du hast eine Siedlung gegründet.' });
       // Zweite Runde: Startrohstoffe von den angrenzenden Feldern
       if (phase.step >= s.players.length) {
         const gain = emptyResources();
@@ -533,14 +581,14 @@ export function applyAction(state: GameState, action: Action): GameState {
             s.players[p].resources[r]++;
           }
         }
-        if (totalCards(gain) > 0) s.log.push(`${name} erhält Startrohstoffe: ${describe(gain)}.`);
+        if (totalCards(gain) > 0) addLog(s, `${name} erhält Startrohstoffe: ${describe(gain)}.`, [p], { [p]: `Du erhältst Startrohstoffe: ${describe(gain)}.` });
       }
       return s;
     }
 
     case 'placeSetupRoute': {
-      if (phase.kind !== 'setup' || phase.awaiting !== 'route') throw new GameError('Jetzt keine Raumroute möglich.');
-      if (!legalSetupRoutes(s).includes(action.edge)) throw new GameError('Die Route muss am neuen Außenposten liegen.');
+      if (phase.kind !== 'setup' || phase.awaiting !== 'route') throw new GameError('Jetzt keine Straße möglich.');
+      if (!legalSetupRoutes(s).includes(action.edge)) throw new GameError('Die Straße muss an der neuen Siedlung liegen.');
       s.routes[action.edge] = p;
       phase.step++;
       phase.awaiting = 'outpost';
@@ -549,7 +597,7 @@ export function applyAction(state: GameState, action: Action): GameState {
         s.phase = MAIN_IDLE(false);
         s.current = 0;
         s.turn = 1;
-        s.log.push(`Gründung abgeschlossen. ${s.players[0].name} beginnt.`);
+        addLog(s, `Gründung abgeschlossen. ${s.players[0].name} beginnt.`);
       } else {
         s.current = phase.order[phase.step];
       }
@@ -564,19 +612,19 @@ export function applyAction(state: GameState, action: Action): GameState {
       s.dice = d;
       phase.rolled = true;
       const sum = d[0] + d[1];
-      s.log.push(`${name} würfelt ${d[0]} + ${d[1]} = ${sum}.`);
+      addLog(s, `${name} würfelt ${d[0]} + ${d[1]} = ${sum}.`, [p], { [p]: `Du hast ${d[0]} + ${d[1]} = ${sum} gewürfelt.` });
       if (sum !== 7) {
         produce(s, sum);
         return s;
       }
-      s.log.push('🏴‍☠️ Eine 7! Die Piraten greifen an.');
+      addLog(s, '🏴‍☠️ Eine 7! Die Piraten greifen an.');
       const amounts = s.players.map((pl) => {
         const n = totalCards(pl.resources);
         return n > HAND_LIMIT ? Math.floor(n / 2) : 0;
       });
       if (amounts.some((a) => a > 0)) {
         phase.pending = { kind: 'discard', amounts };
-        amounts.forEach((a, i) => a > 0 && s.log.push(`${s.players[i].name} muss ${a} Karten abwerfen.`));
+        amounts.forEach((a, i) => a > 0 && addLog(s, `${s.players[i].name} muss ${a} Karten abwerfen.`, [i], { [i]: `Du musst ${a} Karten abwerfen.` }));
       } else {
         phase.pending = { kind: 'movePirate' };
       }
@@ -594,7 +642,9 @@ export function applyAction(state: GameState, action: Action): GameState {
       }
       pay(s, action.player, action.cards);
       phase.pending.amounts[action.player] = 0;
-      s.log.push(`${s.players[action.player].name} wirft ${need} Karten ab.`);
+      addLog(s, `${s.players[action.player].name} wirft ${need} Karten ab.`, [action.player], {
+        [action.player]: `Du hast ${need} Karten abgegeben: ${describe(action.cards)}.`,
+      });
       if (phase.pending.amounts.every((a) => a === 0)) phase.pending = { kind: 'movePirate' };
       return s;
     }
@@ -603,7 +653,7 @@ export function applyAction(state: GameState, action: Action): GameState {
       if (phase.kind !== 'main' || phase.pending.kind !== 'movePirate') throw new GameError('Das Piratenschiff kann jetzt nicht bewegt werden.');
       if (!legalPirateHexes(s).includes(action.hex)) throw new GameError('Das Piratenschiff muss auf ein anderes Feld.');
       s.board.pirateHex = action.hex;
-      s.log.push(`${name} versetzt das Piratenschiff.`);
+      addLog(s, `${name} versetzt das Piratenschiff.`, [p], { [p]: 'Du hast das Piratenschiff versetzt.' });
       const victims = stealVictims(s, action.hex, p);
       if (victims.length === 0) phase.pending = { kind: 'none' };
       else if (victims.length === 1) {
@@ -628,17 +678,17 @@ export function applyAction(state: GameState, action: Action): GameState {
       if (piecesLeft(s, p)[kind] <= 0) throw new GameError('Keine Bauteile dieser Art mehr übrig.');
       if (!free && !canAfford(s.players[p].resources, COSTS[kind])) throw new GameError('Nicht genug Rohstoffe.');
       if (action.kind === 'route') {
-        if (!legalRoutes(s, p).includes(action.edge)) throw new GameError('Hier kann keine Route gebaut werden.');
+        if (!legalRoutes(s, p).includes(action.edge)) throw new GameError('Hier kann keine Straße gebaut werden.');
         s.routes[action.edge] = p;
-        s.log.push(`${name} baut eine Raumroute${free ? ' (Hyperraumtunnel)' : ''}.`);
+        addLog(s, `${name} baut eine Straße${free ? ' (Hyperraumtunnel)' : ''}.`, [p], { [p]: `Du hast eine Straße gebaut${free ? ' (Hyperraumtunnel)' : ''}.` });
       } else if (action.kind === 'outpost') {
-        if (!legalOutposts(s, p).includes(action.vertex)) throw new GameError('Hier kann kein Außenposten gebaut werden.');
+        if (!legalOutposts(s, p).includes(action.vertex)) throw new GameError('Hier kann keine Siedlung gebaut werden.');
         s.buildings[action.vertex] = { owner: p, type: 'outpost' };
-        s.log.push(`${name} baut einen Außenposten.`);
+        addLog(s, `${name} baut eine Siedlung.`, [p], { [p]: 'Du hast eine Siedlung gebaut.' });
       } else {
-        if (!legalStations(s, p).includes(action.vertex)) throw new GameError('Nur eigene Außenposten können ausgebaut werden.');
+        if (!legalStations(s, p).includes(action.vertex)) throw new GameError('Nur eigene Siedlungen können ausgebaut werden.');
         s.buildings[action.vertex] = { owner: p, type: 'station' };
-        s.log.push(`${name} baut eine Station.`);
+        addLog(s, `${name} baut eine Stadt.`, [p], { [p]: 'Du hast eine Stadt gebaut.' });
       }
       if (free && phase.kind === 'main' && phase.pending.kind === 'freeRoutes') {
         const left = phase.pending.left - 1;
@@ -658,7 +708,9 @@ export function applyAction(state: GameState, action: Action): GameState {
       pay(s, p, { [action.give]: ratio });
       s.bank[action.get]--;
       s.players[p].resources[action.get]++;
-      s.log.push(`${name} tauscht ${ratio}× ${RESOURCE_NAMES[action.give]} gegen 1× ${RESOURCE_NAMES[action.get]}.`);
+      addLog(s, `${name} tauscht ${ratio}× ${RESOURCE_NAMES[action.give]} gegen 1× ${RESOURCE_NAMES[action.get]}.`, [p], {
+        [p]: `Du hast ${ratio}× ${RESOURCE_NAMES[action.give]} gegen 1× ${RESOURCE_NAMES[action.get]} getauscht.`,
+      });
       return s;
     }
 
@@ -667,7 +719,7 @@ export function applyAction(state: GameState, action: Action): GameState {
       pay(s, p, COSTS.devCard);
       const type = s.deck.pop()!;
       s.players[p].devCards.push({ type, boughtTurn: s.turn });
-      s.log.push(`${name} kauft eine Entwicklungskarte.`);
+      addLog(s, `${name} kauft eine Entwicklungskarte.`, [p], { [p]: `Du hast eine Entwicklungskarte gekauft: ${DEV_CARD_INFO[type].name}.` });
       checkWin(s);
       return s;
     }
@@ -676,7 +728,7 @@ export function applyAction(state: GameState, action: Action): GameState {
       if (!canPlayDev(s, 'knight')) throw new GameError('Du kannst jetzt keinen Raumjäger spielen.');
       takeDevCard(s, p, 'knight');
       s.players[p].knightsPlayed++;
-      s.log.push(`${name} spielt einen Raumjäger 🚀.`);
+      addLog(s, `${name} spielt einen Raumjäger 🚀.`, [p], { [p]: 'Du hast einen Raumjäger 🚀 gespielt.' }, { devCard: { player: p, card: 'knight' } });
       updateLargestFleet(s, p);
       setPending(s, { kind: 'movePirate' });
       checkWin(s);
@@ -686,7 +738,7 @@ export function applyAction(state: GameState, action: Action): GameState {
     case 'playRoutes': {
       if (!canPlayDev(s, 'routes')) throw new GameError('Du kannst jetzt keinen Hyperraumtunnel spielen.');
       takeDevCard(s, p, 'routes');
-      s.log.push(`${name} spielt einen Hyperraumtunnel 🌀.`);
+      addLog(s, `${name} spielt einen Hyperraumtunnel 🌀.`, [p], { [p]: 'Du hast einen Hyperraumtunnel 🌀 gespielt.' }, { devCard: { player: p, card: 'routes' } });
       const left = Math.min(2, piecesLeft(s, p).route);
       if (left > 0 && legalRoutes(s, p).length > 0) setPending(s, { kind: 'freeRoutes', left });
       return s;
@@ -702,7 +754,7 @@ export function applyAction(state: GameState, action: Action): GameState {
         s.bank[r] -= want[r];
         s.players[p].resources[r] += want[r];
       });
-      s.log.push(`${name} spielt einen Frachtfund 📦 und erhält ${describe(want)}.`);
+      addLog(s, `${name} spielt einen Frachtfund 📦 und erhält ${describe(want)}.`, [p], { [p]: `Du hast einen Frachtfund 📦 gespielt und erhältst ${describe(want)}.` }, { devCard: { player: p, card: 'plenty' } });
       return s;
     }
 
@@ -710,13 +762,18 @@ export function applyAction(state: GameState, action: Action): GameState {
       if (!canPlayDev(s, 'monopoly')) throw new GameError('Du kannst jetzt kein Monopol spielen.');
       takeDevCard(s, p, 'monopoly');
       let total = 0;
+      const rn = RESOURCE_NAMES[action.resource];
+      const you: Record<number, string> = {};
       s.players.forEach((pl) => {
         if (pl.id === p) return;
-        total += pl.resources[action.resource];
+        const n = pl.resources[action.resource];
+        total += n;
         pl.resources[action.resource] = 0;
+        you[pl.id] = n > 0 ? `${name} hat dir per Monopol 💰 ${n}× ${rn} genommen.` : `${name} spielt ein Monopol 💰 auf ${rn} – du hattest nichts davon.`;
       });
       s.players[p].resources[action.resource] += total;
-      s.log.push(`${name} spielt ein Monopol 💰 auf ${RESOURCE_NAMES[action.resource]} und erhält ${total} Karten.`);
+      you[p] = `Du hast ein Monopol 💰 auf ${rn} gespielt und ${total} Karten erhalten.`;
+      addLog(s, `${name} spielt ein Monopol 💰 auf ${rn} und erhält ${total} Karten.`, s.players.map((pl) => pl.id), you, { devCard: { player: p, card: 'monopoly' } });
       return s;
     }
 
@@ -728,7 +785,10 @@ export function applyAction(state: GameState, action: Action): GameState {
       if (to.length === 0) throw new GameError('Wähle mindestens einen Mitspieler.');
       const responses: (TradeResponse | null | undefined)[] = s.players.map((_, q) => (to.includes(q) ? null : undefined));
       setPending(s, { kind: 'trade', from: p, give: { ...action.give }, get: { ...action.get }, responses });
-      s.log.push(`${name} bietet ${describe(action.give)} für ${describe(action.get)}.`);
+      addLog(s, `${name} bietet ${describe(action.give)} für ${describe(action.get)}.`, [p, ...to], {
+        [p]: `Du bietest ${describe(action.give)} für ${describe(action.get)}.`,
+        ...Object.fromEntries(to.map((q) => [q, `${name} bietet dir ${describe(action.give)} für ${describe(action.get)}.`])),
+      });
       return s;
     }
 
@@ -745,10 +805,17 @@ export function applyAction(state: GameState, action: Action): GameState {
       }
       offer.responses[q] = r.type === 'counter' ? { type: 'counter', give: { ...r.give }, get: { ...r.get } } : { type: r.type };
       const qn = s.players[q].name;
-      s.log.push(
+      addLog(
+        s,
         r.type === 'accept' ? `${qn} nimmt das Angebot an.`
           : r.type === 'decline' ? `${qn} lehnt ab.`
           : `${qn} macht ein Gegenangebot: ${describe(r.give)} für ${describe(r.get)}.`,
+        [q, offer.from],
+        {
+          [q]: r.type === 'accept' ? 'Du nimmst das Angebot an.'
+            : r.type === 'decline' ? 'Du lehnst das Angebot ab.'
+            : `Du machst ein Gegenangebot: ${describe(r.give)} für ${describe(r.get)}.`,
+        },
       );
       return s;
     }
@@ -765,7 +832,10 @@ export function applyAction(state: GameState, action: Action): GameState {
       transfer(s, p, action.with, terms.give);
       transfer(s, action.with, p, terms.get);
       phase.pending = { kind: 'none' };
-      s.log.push(`🤝 ${name} und ${s.players[action.with].name} handeln: ${describe(terms.give)} gegen ${describe(terms.get)}.`);
+      addLog(s, `🤝 ${name} und ${s.players[action.with].name} handeln: ${describe(terms.give)} gegen ${describe(terms.get)}.`, [p, action.with], {
+        [p]: `🤝 Du hast mit ${s.players[action.with].name} gehandelt: ${describe(terms.give)} gegen ${describe(terms.get)}.`,
+        [action.with]: `🤝 Du hast mit ${name} gehandelt: ${describe(terms.get)} gegen ${describe(terms.give)}.`,
+      });
       return s;
     }
 
@@ -773,7 +843,7 @@ export function applyAction(state: GameState, action: Action): GameState {
       if (phase.kind !== 'main' || phase.pending.kind !== 'trade') throw new GameError('Es gibt kein offenes Angebot.');
       if (phase.pending.responses.some((r) => r === null)) throw new GameError('Es haben noch nicht alle geantwortet.');
       phase.pending = { kind: 'none' };
-      s.log.push(`${name} zieht das Angebot zurück.`);
+      addLog(s, `${name} zieht das Angebot zurück.`, [p]);
       return s;
     }
 
@@ -783,7 +853,7 @@ export function applyAction(state: GameState, action: Action): GameState {
       s.phase = MAIN_IDLE(false);
       s.dice = null;
       s.turn++;
-      s.log.push(`${s.players[s.current].name} ist am Zug.`);
+      addLog(s, `${s.players[s.current].name} ist am Zug.`);
       return s;
     }
   }

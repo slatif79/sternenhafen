@@ -21,6 +21,7 @@ TILES = {
     "Getreide": ("getreide", (163, 862, 128, 880)),
     "Erz": ("erz", (160, 865, 112, 905)),
     "Wüste": ("wueste", (165, 860, 118, 895)),
+    "Wasser": ("wasser", (165, 860, 118, 893)),
 }
 INSET = 0.035          # Anteil, um den der Ausschnitt nach innen rückt
 W = 360                # Ausgabebreite; Höhe = W / (sqrt(3)/2)

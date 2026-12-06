@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { aiAction, newMemo } from './ai';
-import { actor, applyAction, createGame, victoryPoints, type AiLevel, type GameState } from './game';
+import { actor, applyAction, createGame, victoryBreakdown, victoryPoints, type AiLevel, type GameState } from './game';
 import { createRng } from './rng';
 
 /** Spielt eine reine KI-Partie bis zum Ende. */
@@ -24,6 +24,8 @@ describe('Computergegner', () => {
       const levels: AiLevel[] = (['easy', 'medium', 'hard', 'medium'] as AiLevel[]).slice(0, 2 + (seed % 3));
       const { s } = playOut(levels, seed);
       expect(s.phase.kind).toBe('ended');
+      expect(s.logMeta.length).toBe(s.log.length);
+      s.players.forEach((p) => expect(victoryBreakdown(s, p.id).total).toBe(victoryPoints(s, p.id)));
       if (s.phase.kind === 'ended') expect(victoryPoints(s, s.phase.winner)).toBeGreaterThanOrEqual(10);
       turns.push(s.turn);
     }

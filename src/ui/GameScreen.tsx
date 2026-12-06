@@ -3,12 +3,13 @@ import { aiAction, newMemo } from '../engine/ai';
 import {
   actor, applyAction, canBuild, canBuyDevCard, COSTS, GameError, LARGEST_FLEET_MIN, legalOutposts,
   legalPirateHexes, legalRoutes, legalSetupOutposts, legalSetupRoutes, legalStations, LONGEST_ROUTE_MIN,
-  piecesLeft, publicVictoryPoints, totalCards, victoryPoints,
-  type Action, type BuildKind, type GameState, type ResourceCount,
+  longestRouteLength, piecesLeft, publicVictoryPoints, totalCards, victoryBreakdown,
+  DEV_CARD_INFO, type Action, type BuildKind, type DevCardType, type GameState, type ResourceCount,
 } from '../engine/game';
-import { RESOURCES } from '../engine/types';
+import { RESOURCES, type Resource } from '../engine/types';
 import { BoardView } from './BoardView';
 import { Dice3D } from './Dice3D';
+import { isSoundOn, setSoundEnabled } from './sound';
 import {
   DevCardsDialog, DiscardDialog, StealDialog, TradeDialog, TradeRespondDialog, TradeResultDialog,
 } from './Dialogs';
@@ -17,7 +18,7 @@ import { LogDialog, RulesDialog } from './Rules';
 import { LEVEL_LABEL } from './SetupScreen';
 import { RESOURCE_STYLE } from './theme';
 
-const BUILD_LABEL: Record<BuildKind, string> = { route: 'Route', outpost: 'Außenposten', station: 'Station' };
+const BUILD_LABEL: Record<BuildKind, string> = { route: 'Straße', outpost: 'Siedlung', station: 'Stadt' };
 
 function Cost({ cost }: { cost: Partial<ResourceCount> }) {
   return (
@@ -26,6 +27,100 @@ function Cost({ cost }: { cost: Partial<ResourceCount> }) {
     </span>
   );
 }
+
+/** Sonderkarten „Längste Straße“ und „Größte Flotte“ mit Inhaber und eigenem Stand */
+function Awards({ game, viewer }: { game: GameState; viewer: number | null }) {
+  const cards = [
+    {
+      key: 'route',
+      icon: '🛣️',
+      title: 'Längste Straße',
+      holder: game.longestRoute,
+      rule: `mind. ${LONGEST_ROUTE_MIN} zusammenhängende Straßen`,
+      mine: viewer !== null ? `Deine längste Straße: ${longestRouteLength(game, viewer)}` : null,
+      best: game.longestRoute !== null ? `Länge ${longestRouteLength(game, game.longestRoute)}` : null,
+    },
+    {
+      key: 'fleet',
+      icon: '🛡️',
+      title: 'Größte Flotte',
+      holder: game.largestFleet,
+      rule: `mind. ${LARGEST_FLEET_MIN} gespielte Raumjäger`,
+      mine: viewer !== null ? `Deine Raumjäger: ${game.players[viewer].knightsPlayed}` : null,
+      best: game.largestFleet !== null ? `${game.players[game.largestFleet].knightsPlayed} Raumjäger` : null,
+    },
+  ];
+  return (
+    <div className="awards">
+      {cards.map((c) => {
+        const holder = c.holder !== null ? game.players[c.holder] : null;
+        return (
+          <div key={c.key} className={`award-card ${holder ? 'held' : ''}`} style={holder ? { borderColor: holder.color } : undefined}>
+            <div className="award-head">
+              <span className="award-icon">{c.icon}</span>
+              <strong>{c.title}</strong>
+              <span className="award-vp">+2 ★</span>
+            </div>
+            <div className="award-holder">
+              {holder ? (
+                <>
+                  <span className="dot" style={{ background: holder.color }} /> {c.holder === viewer ? 'Du' : holder.name}
+                  <span className="muted small"> · {c.best}</span>
+                </>
+              ) : (
+                <span className="muted">Noch frei – {c.rule}</span>
+              )}
+            </div>
+            {c.mine && <div className="muted small">{c.mine}</div>}
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+/** Zeiten der Karten-Flug-Animation in ms: Start nach dem Ausrollen der Würfel */
+const FLY = { start: 1150, gap: 140, duration: 850 };
+let flyerId = 0;
+
+interface Flyer {
+  id: number;
+  res: Resource;
+  mine: boolean;
+  x: number;
+  y: number;
+  dx: number;
+  dy: number;
+  delay: number;
+}
+
+/** Kleine Rohstoffkarten unter den Würfeln (Stapel der Bank mit Restbestand) */
+function BankCards({ bank }: { bank: ResourceCount }) {
+  return (
+    <div className="bank-cards" aria-label="Rohstoffstapel der Bank">
+      {RESOURCES.map((r) => (
+        <div key={r} className="mini-card" data-bank={r} style={{ borderColor: RESOURCE_STYLE[r].color }} title={`${RESOURCE_STYLE[r].name}: ${bank[r]} im Stapel`}>
+          <span>{RESOURCE_STYLE[r].icon}</span>
+          <small>{bank[r]}</small>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+/** Wartezeiten der Computergegner in ms (im Schnellmodus ein Viertel davon) */
+const AI_DELAY = {
+  /** vor der ersten Aktion eines Zuges – Zeit für den Schriftzug „… ist am Zug“ */
+  turnStart: 2200,
+  /** nach dem Würfeln – Würfel ausrollen lassen, Erträge ansehen */
+  afterRoll: 2000,
+  /** nach dem Ausspielen einer Entwicklungskarte – Schriftzug lesen */
+  afterDevCard: 3000,
+  /** zwischen zwei Aktionen im Zug */
+  step: 1500,
+  /** Abwerfen und Antworten auf Handelsangebote */
+  quick: 1000,
+};
 
 /** Großer Schriftzug beim Spielerwechsel; per `key` bei jedem Wechsel neu eingehängt */
 function TurnBanner({ name, color, hidden }: { name: string; color: string; hidden: boolean }) {
@@ -46,8 +141,49 @@ export function GameScreen({ initial, onQuit }: { initial: GameState; onQuit: (f
   const [showRules, setShowRules] = useState(false);
   const [dialog, setDialog] = useState<'trade' | 'dev' | null>(null);
   const [fast, setFast] = useState(false);
+  const [soundOn, setSoundOn] = useState(() => isSoundOn());
+  const toggleSound = () => setSoundOn((on) => (setSoundEnabled(!on), !on));
   const aiMemo = useRef(newMemo());
+  const aiPace = useRef({ turnKey: '', lastWasRoll: false });
   const prevGame = useRef(game);
+  const [devShow, setDevShow] = useState<{ key: number; logIdx: number; player: number; card: DevCardType }>();
+  const [flyers, setFlyers] = useState<Flyer[]>([]);
+  /** Zählt Landungen pro Rohstoff, damit die Handkarte kurz aufleuchtet */
+  const [landed, setLanded] = useState<{ key: number; res: Resource[]; at: number }>({ key: 0, res: [], at: 0 });
+  const viewerRef = useRef<number | null>(null);
+
+  /** Startet die Flug-Animation: Karte vom Stapel zur eigenen Hand bzw. zum Spielerchip */
+  const launchFlyers = (gains: Resource[][]) => {
+    const list: Flyer[] = [];
+    let n = 0;
+    gains.forEach((rs, player) => {
+      const mine = player === viewerRef.current;
+      const target = mine ? null : document.querySelector(`[data-chip="${player}"]`);
+      rs.forEach((r) => {
+        const from = document.querySelector(`[data-bank="${r}"]`)?.getBoundingClientRect();
+        const to = (mine ? document.querySelector(`[data-hand="${r}"]`) : target)?.getBoundingClientRect();
+        if (!from || !to) return;
+        list.push({
+          id: ++flyerId,
+          res: r,
+          mine,
+          x: from.left,
+          y: from.top,
+          dx: to.left + to.width / 2 - (from.left + from.width / 2),
+          dy: to.top + to.height / 2 - (from.top + from.height / 2),
+          delay: FLY.start + n++ * FLY.gap,
+        });
+      });
+    });
+    if (!list.length) return;
+    setFlyers((f) => [...f, ...list]);
+    const mineRes = list.filter((f) => f.mine).map((f) => f.res);
+    if (mineRes.length) setLanded((l) => ({ key: l.key + 1, res: mineRes, at: FLY.start + FLY.duration }));
+    const ids = new Set(list.map((f) => f.id));
+    const total = FLY.start + n * FLY.gap + FLY.duration + 100;
+    setTimeout(() => setFlyers((f) => f.filter((x) => !ids.has(x.id))), total);
+  };
+
   const [flash, setFlash] = useState<{ key: number; vertices: number[]; edges: number[]; hexes: number[]; color: string }>();
 
   // Änderungen gegenüber dem vorherigen Zustand finden und kurz aufleuchten lassen
@@ -55,6 +191,20 @@ export function GameScreen({ initial, onQuit }: { initial: GameState; onQuit: (f
     const prev = prevGame.current;
     prevGame.current = game;
     if (prev === game) return;
+    // Ausgespielte Entwicklungskarte → großer Schriftzug
+    for (let i = game.log.length - 1; i >= prev.log.length; i--) {
+      const dev = game.logMeta[i]?.devCard;
+      if (dev) {
+        setDevShow((d) => ({ key: (d?.key ?? 0) + 1, logIdx: i, ...dev }));
+        break;
+      }
+    }
+    // Erträge nach dem Würfeln: Karten fliegen von den Stapeln zu den Spielern
+    if (prev.phase.kind === 'main' && !prev.phase.rolled && game.phase.kind === 'main' && game.phase.rolled && prev.turn === game.turn) {
+      const gains = game.players.map((p, i) => RESOURCES.flatMap((r) =>
+        Array<Resource>(Math.max(0, p.resources[r] - prev.players[i].resources[r])).fill(r)));
+      if (gains.some((g) => g.length)) launchFlyers(gains);
+    }
     const vertices = game.buildings.flatMap((b, v) =>
       b && (prev.buildings[v]?.owner !== b.owner || prev.buildings[v]?.type !== b.type) ? [v] : []);
     const edges = game.routes.flatMap((o, e) => (o !== null && prev.routes[e] !== o ? [e] : []));
@@ -76,6 +226,7 @@ export function GameScreen({ initial, onQuit }: { initial: GameState; onQuit: (f
   /** Wessen Karten werden unten angezeigt? */
   const viewer = actingHuman ? acting : humans === 1 ? humanIds[0] : revealedFor;
   const viewerRes = viewer === null || needsHandover ? null : game.players[viewer].resources;
+  viewerRef.current = viewerRes ? viewer : null;
   const colors = game.players.map((p) => p.color);
   const ph = game.phase;
   const pending = ph.kind === 'main' ? ph.pending : null;
@@ -127,11 +278,23 @@ export function GameScreen({ initial, onQuit }: { initial: GameState; onQuit: (f
   useEffect(() => {
     if (ended || actingHuman) return;
     const quick = pending && (pending.kind === 'discard' || pending.kind === 'trade');
-    const delay = fast ? 120 : quick ? 450 : 750;
+    const turnKey = `${game.phase.kind}-${game.turn}-${game.current}`;
+    const newTurn = aiPace.current.turnKey !== turnKey;
+    const justRolled = game.phase.kind === 'main' && game.phase.rolled && aiPace.current.lastWasRoll;
+    // Langsam genug zum Mitverfolgen: Pause zu Zugbeginn (Schriftzug), nach dem Würfeln und zwischen Aktionen
+    const devPlayed = !!game.logMeta[game.log.length - 1]?.devCard;
+    const base = newTurn ? AI_DELAY.turnStart
+      : devPlayed ? AI_DELAY.afterDevCard
+      : justRolled ? AI_DELAY.afterRoll
+      : quick ? AI_DELAY.quick : AI_DELAY.step;
+    const delay = fast ? Math.round(base * 0.25) : base;
     const t = setTimeout(() => {
+      aiPace.current.turnKey = turnKey;
       let next: GameState | null = null;
       try {
-        next = applyAction(game, aiAction(game, aiMemo.current));
+        const action = aiAction(game, aiMemo.current);
+        aiPace.current.lastWasRoll = action.type === 'roll';
+        next = applyAction(game, action);
       } catch (e) {
         console.error('KI-Fehler', e);
         // Notfall: Zug beenden bzw. offenes Angebot schließen, damit das Spiel weiterläuft
@@ -161,17 +324,17 @@ export function GameScreen({ initial, onQuit }: { initial: GameState; onQuit: (f
       return 'ist am Zug … 🤖';
     }
     if (ph.kind === 'setup') {
-      const round = ph.step < game.players.length ? 'ersten' : 'zweiten';
+      const round = ph.step < game.players.length ? 'erste' : 'zweite';
       return ph.awaiting === 'outpost'
-        ? `Setze deinen ${round} Außenposten.`
-        : 'Setze eine Raumroute an den neuen Außenposten.';
+        ? `Setze deine ${round} Siedlung.`
+        : 'Setze eine Straße an die neue Siedlung.';
     }
     if (!pending) return '';
     switch (pending.kind) {
       case 'discard': return `Wirf ${pending.amounts[acting]} Karten ab.`;
       case 'movePirate': return 'Tippe auf ein Feld, um das Piratenschiff 🏴‍☠️ zu versetzen.';
       case 'steal': return 'Wähle, wen du beraubst.';
-      case 'freeRoutes': return `Baue noch ${pending.left} kostenlose Raumroute${pending.left > 1 ? 'n' : ''}.`;
+      case 'freeRoutes': return `Baue noch ${pending.left} kostenlose Straße${pending.left > 1 ? 'n' : ''}.`;
       case 'trade':
         return acting === pending.from
           ? 'Alle haben geantwortet – wähle einen Handel.'
@@ -182,7 +345,15 @@ export function GameScreen({ initial, onQuit }: { initial: GameState; onQuit: (f
     return 'Baue, handle oder beende deinen Zug.';
   })();
 
-  const lastLog = game.log[game.log.length - 1];
+  // Verlauf: die letzten 3 Ereignisse, die den Spieler am Gerät betreffen, darunter die letzte Aktion
+  const logText = (i: number) => (viewerRes && viewer !== null ? game.logMeta[i]?.you?.[viewer] : undefined) ?? game.log[i];
+  const lastIdx = game.log.length - 1;
+  const mineIdx: number[] = [];
+  if (viewerRes && viewer !== null) {
+    for (let i = lastIdx - 1; i >= 0 && mineIdx.length < 3; i--) {
+      if (game.logMeta[i]?.who.includes(viewer)) mineIdx.unshift(i);
+    }
+  }
   const left = piecesLeft(game, game.current);
   const devCount = game.players[game.current].devCards.length;
 
@@ -191,18 +362,20 @@ export function GameScreen({ initial, onQuit }: { initial: GameState; onQuit: (f
       {/* Spielerleiste */}
       <header className="players">
         {game.players.map((p) => (
-          <div key={p.id} className={`player-chip ${p.id === game.current ? 'current' : ''}`} style={{ borderColor: p.color }}>
+          <div key={p.id} data-chip={p.id} className={`player-chip ${p.id === game.current ? 'current' : ''}`} style={{ borderColor: p.color }}>
             <span className="dot" style={{ background: p.color }} />
             <span className="pname">{p.kind === 'ai' ? '🤖 ' : ''}{p.name}</span>
             {p.kind === 'ai' && <span className="level-tag">{LEVEL_LABEL[p.level]}</span>}
             <span className="vp" title="Siegpunkte (sichtbar)">★ {publicVictoryPoints(game, p.id)}</span>
             <span className="cards" title="Rohstoffkarten">🂠 {totalCards(p.resources)}</span>
-            {p.devCards.length > 0 && <span className="cards" title="Entwicklungskarten">🃏 {p.devCards.length}</span>}
             {p.knightsPlayed > 0 && <span className="cards" title="Gespielte Raumjäger">🚀 {p.knightsPlayed}</span>}
-            {game.longestRoute === p.id && <span className="award" title={`Längste Route (ab ${LONGEST_ROUTE_MIN}) +2`}>🛣️</span>}
+            {game.longestRoute === p.id && <span className="award" title={`Längste Straße (ab ${LONGEST_ROUTE_MIN}) +2`}>🛣️</span>}
             {game.largestFleet === p.id && <span className="award" title={`Größte Flotte (ab ${LARGEST_FLEET_MIN}) +2`}>🛡️</span>}
           </div>
         ))}
+        <button className={`icon-btn ${soundOn ? '' : 'off'}`} onClick={toggleSound} title={soundOn ? 'Ton aus' : 'Ton an'} aria-label={soundOn ? 'Ton aus' : 'Ton an'}>
+          {soundOn ? '🔊' : '🔇'}
+        </button>
         {humans < game.players.length && (
           <button className={`icon-btn ${fast ? 'active' : ''}`} onClick={() => setFast((f) => !f)} title="KI-Tempo" aria-label="KI-Tempo umschalten">
             {fast ? '⏩' : '▶︎'}
@@ -213,6 +386,7 @@ export function GameScreen({ initial, onQuit }: { initial: GameState; onQuit: (f
       </header>
 
       <main className="main">
+        <InfoCard resources={viewerRes} />
         <div className="board-area">
         <BoardView
           board={game.board}
@@ -228,10 +402,20 @@ export function GameScreen({ initial, onQuit }: { initial: GameState; onQuit: (f
           onHexTap={onHexTap}
           flash={flash}
         />
-        {game.dice && <Dice3D key={game.turn} dice={game.dice} rollKey={game.turn} />}
+        <div className="dice-corner">
+          {game.dice && <Dice3D key={game.turn} dice={game.dice} rollKey={game.turn} />}
+          <BankCards bank={game.bank} />
+        </div>
+        {devShow && (
+          <div key={devShow.key} className="dev-banner" style={{ borderColor: game.players[devShow.player].color }} aria-live="polite">
+            <div className="dev-banner-title">
+              <span className="dev-banner-icon">{DEV_CARD_INFO[devShow.card].icon}</span> {DEV_CARD_INFO[devShow.card].name}
+            </div>
+            <div className="dev-banner-text">{logText(devShow.logIdx)}</div>
+          </div>
+        )}
         <TurnBanner key={`${ph.kind}-${game.turn}-${game.current}`} name={game.players[game.current].name} color={game.players[game.current].color} hidden={ended} />
         </div>
-        <InfoCard resources={viewerRes} />
       </main>
 
       {/* Aktionsleiste */}
@@ -240,14 +424,26 @@ export function GameScreen({ initial, onQuit }: { initial: GameState; onQuit: (f
           <span className="dot" style={{ background: me.color }} />
           <strong>{me.name}:</strong>&nbsp;<span className={error ? 'error' : ''}>{error ?? hint}</span>
         </div>
-        <button className="log-line" onClick={() => setShowLog((v) => !v)}>
-          {lastLog} <span className="muted">· Verlauf</span>
+        <button className="log-box" onClick={() => setShowLog((v) => !v)} title="Ganzen Verlauf anzeigen">
+          {mineIdx.length > 0 && (
+            <span className="log-mine">
+              {mineIdx.map((i) => <span key={i}>{logText(i)}</span>)}
+            </span>
+          )}
+          <span className="log-last">
+            {logText(lastIdx)} <span className="muted">· Verlauf</span>
+          </span>
         </button>
 
         {viewerRes && (
           <div className="hand">
             {RESOURCES.map((r) => (
-              <div key={r} className={`card ${viewerRes[r] === 0 ? 'empty' : ''}`} style={{ borderColor: RESOURCE_STYLE[r].color }}>
+              <div
+                key={landed.res.includes(r) ? `${r}-${landed.key}` : r}
+                data-hand={r}
+                className={`card ${viewerRes[r] === 0 ? 'empty' : ''} ${landed.res.includes(r) ? 'got' : ''}`}
+                style={{ borderColor: RESOURCE_STYLE[r].color, animationDelay: `${landed.at}ms` }}
+              >
                 <span className="card-icon">{RESOURCE_STYLE[r].icon}</span>
                 <span className="card-count">{viewerRes[r]}</span>
                 <span className="card-name">{RESOURCE_STYLE[r].name}</span>
@@ -287,7 +483,30 @@ export function GameScreen({ initial, onQuit }: { initial: GameState; onQuit: (f
             )}
           </div>
         )}
+
+        <Awards game={game} viewer={viewerRes ? viewer : null} />
       </footer>
+
+      {/* Fliegende Rohstoffkarten */}
+      <div className="flyers" aria-hidden="true">
+        {flyers.map((f) => (
+          <div
+            key={f.id}
+            className={`mini-card flyer ${f.mine ? 'mine' : ''}`}
+            style={{
+              left: f.x,
+              top: f.y,
+              borderColor: RESOURCE_STYLE[f.res].color,
+              animationDelay: `${f.delay}ms`,
+              animationDuration: `${FLY.duration}ms`,
+              '--dx': `${f.dx}px`,
+              '--dy': `${f.dy}px`,
+            } as React.CSSProperties}
+          >
+            <span>{RESOURCE_STYLE[f.res].icon}</span>
+          </div>
+        ))}
+      </div>
 
       {/* Dialoge */}
       {canAct && pending?.kind === 'discard' && (
@@ -338,16 +557,38 @@ export function GameScreen({ initial, onQuit }: { initial: GameState; onQuit: (f
           <div className="overlay-card">
             <div className="trophy">🏆</div>
             <h2>{game.players[ph.winner].name} gewinnt!</h2>
-            <p className="muted">In Zug {game.turn}. Endstand inkl. Artefakte:</p>
-            <ul className="results">
-              {[...game.players]
-                .sort((a, b) => victoryPoints(game, b.id) - victoryPoints(game, a.id))
-                .map((p) => (
-                  <li key={p.id}>
-                    <span className="dot" style={{ background: p.color }} /> {p.name} – ★ {victoryPoints(game, p.id)}
-                  </li>
-                ))}
-            </ul>
+            <p className="muted">In Zug {game.turn}. So setzen sich die Punkte zusammen:</p>
+            <table className="results-table">
+              <thead>
+                <tr>
+                  <th />
+                  <th title="Siedlungen (je 1 ★)">🏠<small>Siedl.</small></th>
+                  <th title="Städte (je 2 ★)">🏙️<small>Städte</small></th>
+                  <th title="Längste Straße (2 ★)">🛣️<small>Straße</small></th>
+                  <th title="Größte Flotte (2 ★)">🛡️<small>Flotte</small></th>
+                  <th title="Artefakte (je 1 ★)">🏺<small>Artef.</small></th>
+                  <th title="Summe">★</th>
+                </tr>
+              </thead>
+              <tbody>
+                {[...game.players]
+                  .map((p) => ({ p, b: victoryBreakdown(game, p.id) }))
+                  .sort((x, y) => y.b.total - x.b.total)
+                  .map(({ p, b }) => (
+                    <tr key={p.id} className={p.id === ph.winner ? 'winner' : ''}>
+                      <th scope="row">
+                        <span className="dot" style={{ background: p.color }} /> {p.name}
+                      </th>
+                      <td title={`${b.settlements} Siedlungen`}>{b.settlements || '–'}</td>
+                      <td title={`${b.cities} Städte × 2`}>{b.cities ? b.cities * 2 : '–'}{b.cities > 0 && <small> ({b.cities})</small>}</td>
+                      <td>{b.longestRoute || '–'}</td>
+                      <td>{b.largestFleet || '–'}</td>
+                      <td>{b.artifacts || '–'}</td>
+                      <td className="total">{b.total}</td>
+                    </tr>
+                  ))}
+              </tbody>
+            </table>
             <button className="primary wide" onClick={() => onQuit(true)}>Neues Spiel</button>
           </div>
         </div>

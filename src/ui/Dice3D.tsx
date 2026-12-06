@@ -1,4 +1,5 @@
-import type { CSSProperties } from 'react';
+import { useEffect, type CSSProperties } from 'react';
+import { playDiceSound } from './sound';
 
 /** Augen-Positionen im 3×3-Raster (Index 0–8, zeilenweise) */
 const PIPS: Record<number, number[]> = {
@@ -60,6 +61,7 @@ export function Dice3D({ dice, rollKey }: { dice: [number, number]; rollKey: num
   const a = (rollKey * 7) % 3;
   const b = (rollKey * 5) % 2;
   const sum = dice[0] + dice[1];
+  useEffect(() => playDiceSound(), []);
   return (
     <div className={`dice ${sum === 7 ? 'seven' : ''}`} aria-label={`Wurf: ${dice[0]} + ${dice[1]} = ${sum}`}>
       <Die value={dice[0]} spin={[2 + a, 2 + b, 0]} delay={0} />

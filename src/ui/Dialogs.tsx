@@ -146,7 +146,7 @@ function BankTradePanel({ game, dispatch }: { game: GameState; dispatch: (a: Act
           ? `${tradeRatio(game, p, give)}× ${RESOURCE_STYLE[give].name} → 1× ${RESOURCE_STYLE[get].name}`
           : 'Rohstoffe wählen'}
       </button>
-      <p className="muted small">Häfen verbessern deinen Kurs, wenn du dort einen Außenposten oder eine Station hast.</p>
+      <p className="muted small">Häfen verbessern deinen Kurs, wenn du dort eine Siedlung oder eine Stadt hast.</p>
     </>
   );
 }

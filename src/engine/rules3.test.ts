@@ -198,7 +198,7 @@ describe('Entwicklungskarten', () => {
   });
 });
 
-describe('Längste Route', () => {
+describe('Längste Straße', () => {
   /** Ecken entlang der Küste: coast[i] verbindet path[i] und path[i+1]. */
   const coast = TOPOLOGY.coastEdges;
   const shared = (e1: number, e2: number) => {
@@ -220,7 +220,7 @@ describe('Längste Route', () => {
     for (let i = 0; i < 8; i++) expect(path[i]).toBeDefined();
   });
 
-  it('misst zusammenhängende Routen und fremde Bauten unterbrechen', () => {
+  it('misst zusammenhängende Straßen und fremde Bauten unterbrechen', () => {
     const s = rolledIdle(5, 2);
     clean(s);
     for (let i = 0; i < 6; i++) s.routes[coast[i]] = 0;

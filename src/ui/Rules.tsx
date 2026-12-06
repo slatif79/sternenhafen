@@ -23,10 +23,10 @@ export function RulesDialog({ onClose }: { onClose: () => void }) {
           ))}
           <li>Die Wüste liefert nichts – hier startet das Piratenschiff 🏴‍☠️.</li>
         </ul>
-        <p>Würfelt jemand die Zahl eines Feldes, erhält jeder mit Außenposten an diesem Feld 1 Rohstoff, mit Station 2.</p>
+        <p>Würfelt jemand die Zahl eines Feldes, erhält jeder mit Siedlung an diesem Feld 1 Rohstoff, mit Stadt 2.</p>
 
         <h3>Gründung</h3>
-        <p>Reihum setzt jeder einen Außenposten und eine Raumroute daran, danach in umgekehrter Reihenfolge ein zweites Mal. Der zweite Außenposten bringt sofort je einen Rohstoff der angrenzenden Felder.</p>
+        <p>Reihum setzt jeder eine Siedlung und eine Straße daran, danach in umgekehrter Reihenfolge ein zweites Mal. Die zweite Siedlung bringt sofort je einen Rohstoff der angrenzenden Felder.</p>
 
         <h3>Dein Zug</h3>
         <ol>
@@ -39,13 +39,13 @@ export function RulesDialog({ onClose }: { onClose: () => void }) {
         <h3>Bauen</h3>
         <table className="cost-table">
           <tbody>
-            <tr><td>Raumroute</td><td><CostIcons kind="route" /></td><td>an eigene Route oder eigenen Bau</td></tr>
-            <tr><td>Außenposten (1 ★)</td><td><CostIcons kind="outpost" /></td><td>an eigener Route, Nachbarecken frei</td></tr>
-            <tr><td>Station (2 ★)</td><td><CostIcons kind="station" /></td><td>ersetzt eigenen Außenposten</td></tr>
+            <tr><td>Straße</td><td><CostIcons kind="route" /></td><td>an eigene Straße oder eigenen Bau</td></tr>
+            <tr><td>Siedlung (1 ★)</td><td><CostIcons kind="outpost" /></td><td>an eigener Straße, Nachbarecken frei</td></tr>
+            <tr><td>Stadt (2 ★)</td><td><CostIcons kind="station" /></td><td>ersetzt eigene Siedlung</td></tr>
             <tr><td>Entwicklungskarte</td><td><CostIcons kind="devCard" /></td><td>zufällig vom Stapel</td></tr>
           </tbody>
         </table>
-        <p className="muted small">Abstandsregel: Zwischen zwei Außenposten/Stationen muss immer mindestens eine freie Ecke liegen.</p>
+        <p className="muted small">Abstandsregel: Zwischen zwei Siedlungen/Städten muss immer mindestens eine freie Ecke liegen.</p>
 
         <h3>Eine 7 – die Piraten kommen</h3>
         <p>Niemand erhält Erträge. Wer mehr als 7 Karten hat, wirft die Hälfte (abgerundet) ab. Dann versetzt der Würfelnde das Piratenschiff: Das Feld liefert nichts mehr, und er raubt einem Mitspieler an diesem Feld eine zufällige Karte.</p>
@@ -60,7 +60,7 @@ export function RulesDialog({ onClose }: { onClose: () => void }) {
 
         <h3>Bonuspunkte</h3>
         <ul>
-          <li>🛣️ <strong>Längste Route</strong> (+2): mindestens 5 zusammenhängende Raumrouten. Fremde Bauten unterbrechen.</li>
+          <li>🛣️ <strong>Längste Straße</strong> (+2): mindestens 5 zusammenhängende Straßen. Fremde Bauten unterbrechen.</li>
           <li>🛡️ <strong>Größte Flotte</strong> (+2): mindestens 3 gespielte Raumjäger.</li>
         </ul>
         <p className="muted small">Wer gleichzieht, übernimmt den Bonus nicht – man muss mehr haben.</p>

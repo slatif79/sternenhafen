@@ -35,7 +35,7 @@ export function SetupScreen({ onStart }: { onStart: (players: PlayerConfig[]) =>
     <div className="setup">
       <div className="setup-card">
         <h1>✦ Sternenhafen</h1>
-        <p className="muted">Baue Raumrouten, Außenposten und Stationen. Wer zuerst 10 Siegpunkte hat, gewinnt.</p>
+        <p className="muted">Baue Straßen, Siedlungen und Städte. Wer zuerst 10 Siegpunkte hat, gewinnt.</p>
 
         <h2>Anzahl Spieler</h2>
         <div className="segmented">

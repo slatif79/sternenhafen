@@ -1,7 +1,7 @@
 import { memo, useRef } from 'react';
 import { pips, TOPOLOGY } from '../engine/board';
 import type { Building } from '../engine/game';
-import { cornerOffset } from '../engine/geometry';
+import { cornerOffset, hexToPixel } from '../engine/geometry';
 import type { Board } from '../engine/types';
 import { harborLabel, TERRAIN_STYLE } from './theme';
 import { usePanZoom } from './usePanZoom';
@@ -21,6 +21,19 @@ const { hexes, vertices, edges } = TOPOLOGY;
 const TILE_W = Math.sqrt(3) * HEX_INSET;
 const TILE_H = 2 * HEX_INSET;
 
+/** Wasserring um das Land: alle Felder im Abstand 3 vom Mittelpunkt */
+const WATER = (() => {
+  const out: { x: number; y: number }[] = [];
+  for (let q = -3; q <= 3; q++) {
+    for (let r = -3; r <= 3; r++) {
+      if (Math.max(Math.abs(q), Math.abs(r), Math.abs(q + r)) === 3) out.push(hexToPixel(q, r));
+    }
+  }
+  return out;
+})();
+/** Wasserfelder lückenlos (leicht überlappend), damit das Meer durchgehend wirkt */
+const WATER_SIZE = 1.02;
+
 /** Endpunkte einer Kante, an beiden Enden etwas eingekürzt */
 function edgeLine(edgeId: number, shrink = 0.2) {
   const e = edges[edgeId];
@@ -35,6 +48,19 @@ function edgeLine(edgeId: number, shrink = 0.2) {
 const Terrain = memo(function Terrain({ board }: { board: Board }) {
   return (
     <>
+      <g className="water">
+        {WATER.map((w, i) => (
+          <image
+            key={i}
+            href="tiles/wasser.webp"
+            x={w.x - (Math.sqrt(3) * WATER_SIZE) / 2}
+            y={w.y - WATER_SIZE}
+            width={Math.sqrt(3) * WATER_SIZE}
+            height={2 * WATER_SIZE}
+            preserveAspectRatio="none"
+          />
+        ))}
+      </g>
       {board.harbors.map((h) => {
         const e = edges[h.edgeId];
         const hex = hexes[e.hexes[0]];
@@ -106,7 +132,7 @@ function BuildingShape({ x, y, type, color }: { x: number; y: number; type: Buil
   if (type === 'outpost') {
     return <circle cx={x} cy={y} r={0.2} fill={color} className="piece" />;
   }
-  // Station: Sechseck mit Kern
+  // Stadt: Sechseck mit Kern
   return (
     <g>
       <polygon points={hexPoints(x, y, 0.3)} fill={color} className="piece" />
@@ -159,7 +185,7 @@ export function BoardView({
             />
           ))}
 
-          {/* Raumrouten */}
+          {/* Straßen */}
           {routes.map((owner, id) =>
             owner === null ? null : (
               <g key={`r${id}`} className="route">

@@ -7,24 +7,35 @@ const TERRAIN_OF = Object.fromEntries(
   (Object.keys(TERRAIN_RESOURCE) as Terrain[]).filter((t) => TERRAIN_RESOURCE[t]).map((t) => [TERRAIN_RESOURCE[t], t]),
 ) as Record<string, Terrain>;
 
+const STORAGE_KEY = 'sternenhafen.infoOpen';
+
 const BUILDS: { kind: keyof typeof COSTS; name: string; points: string }[] = [
-  { kind: 'route', name: 'Raumroute', points: '' },
-  { kind: 'outpost', name: 'Außenposten', points: '1 ★' },
-  { kind: 'station', name: 'Station', points: '2 ★' },
+  { kind: 'route', name: 'Straße', points: '' },
+  { kind: 'outpost', name: 'Siedlung', points: '1 ★' },
+  { kind: 'station', name: 'Stadt', points: '2 ★' },
   { kind: 'devCard', name: 'Entwicklungskarte', points: '' },
 ];
 
 /**
  * Übersichtskarte neben dem Spielfeld: Rohstoffe mit Feldern und Baukosten.
- * Auf breiten Bildschirmen immer sichtbar, auf dem Handy über einen Knopf ausklappbar.
+ * Links neben dem Spielfeld, über den Knopf ein- und ausklappbar.
  * Mit `resources` wird markiert, was sich der Spieler am Gerät gerade leisten kann.
  */
 export function InfoCard({ resources }: { resources: ResourceCount | null }) {
-  const [open, setOpen] = useState(false);
+  // Auf breiten Bildschirmen anfangs aufgeklappt, auf dem Handy zugeklappt; Wahl wird gemerkt
+  const [open, setOpen] = useState(() => {
+    const saved = localStorage.getItem(STORAGE_KEY);
+    return saved !== null ? saved === '1' : window.matchMedia('(min-width: 900px)').matches;
+  });
+  const toggle = () =>
+    setOpen((o) => {
+      localStorage.setItem(STORAGE_KEY, o ? '0' : '1');
+      return !o;
+    });
   return (
     <aside className={`info-card ${open ? 'open' : ''}`}>
-      <button className="info-toggle" onClick={() => setOpen((o) => !o)} aria-expanded={open}>
-        {open ? '✕' : '📋 Kosten'}
+      <button className="info-toggle" onClick={toggle} aria-expanded={open} title={open ? 'Übersicht einklappen' : 'Rohstoffe und Baukosten anzeigen'}>
+        {open ? '◀ Übersicht' : '📋 Kosten'}
       </button>
       <div className="info-body">
         <h3>Rohstoffe</h3>
@@ -62,7 +73,7 @@ export function InfoCard({ resources }: { resources: ResourceCount | null }) {
             );
           })}
         </ul>
-        <p className="muted tiny">Station ersetzt einen eigenen Außenposten. Bank 4:1, Häfen 3:1 / 2:1.</p>
+        <p className="muted tiny">Stadt ersetzt eine eigene Siedlung. Bank 4:1, Häfen 3:1 / 2:1.</p>
       </div>
     </aside>
   );

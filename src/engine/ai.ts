@@ -32,7 +32,7 @@ type Goal = BuildKind | 'devCard';
 
 /** Stellschrauben der Stufe „Schwer“ (per Simulation abgestimmt). */
 export const HARD_TUNING = {
-  /** Gewicht für Erz/Getreide bei der Platzwahl (Stationen + Karten) */
+  /** Gewicht für Erz/Getreide bei der Platzwahl (Städte + Karten) */
   cityWeight: 1,
   /** Mindestgewinn, damit ein Tausch angenommen wird */
   tradeThreshold: 0.5,
@@ -102,7 +102,7 @@ function missingFor(res: ResourceCount, cost: Partial<ResourceCount>): ResourceC
 function planRoute(s: GameState, p: number, level: AiLevel): { edge: number; score: number } | null {
   const legal = new Set(legalRoutes(s, p));
   if (legal.size === 0) return null;
-  // Startecken: Endpunkte der eigenen Routen und eigene Bauten, nicht durch Fremde blockiert
+  // Startecken: Endpunkte der eigenen Straßen und eigene Bauten, nicht durch Fremde blockiert
   const start = new Set<number>();
   s.routes.forEach((o, e) => {
     if (o !== p) return;
@@ -366,7 +366,7 @@ export function aiAction(s: GameState, memos: AiMemo, rng: Rng = Math.random): A
       const v = bestOf(legalSetupOutposts(s), (x) => vertexScore(s, x, p, level), rng, level === 'easy' ? 5 : 0.01)!;
       return { type: 'placeSetupOutpost', vertex: v };
     }
-    // Route Richtung bester nächster Ecke
+    // Straße Richtung bester nächster Ecke
     const edges = legalSetupRoutes(s);
     const e = bestOf(edges, (eid) => {
       const ed = TOPOLOGY.edges[eid];
@@ -404,7 +404,7 @@ export function aiAction(s: GameState, memos: AiMemo, rng: Rng = Math.random): A
   const dev = chooseDevPlay(s, p, goal, level, false);
   if (dev) return dev;
 
-  // Bauen: Station > Außenposten > Ziel-Route
+  // Bauen: Stadt > Siedlung > Ziel-Straße
   if (canBuild(s, 'station')) return buildAction(s, p, 'station', level, rng);
   if (canBuild(s, 'outpost')) return buildAction(s, p, 'outpost', level, rng);
   if (goal === 'route' && canBuild(s, 'route')) return buildAction(s, p, 'route', level, rng);
@@ -426,7 +426,7 @@ export function aiAction(s: GameState, memos: AiMemo, rng: Rng = Math.random): A
     }
   }
 
-  // Reste verwerten: zu viele Karten → Entwicklungskarte oder Route
+  // Reste verwerten: zu viele Karten → Entwicklungskarte oder Straße
   const cards = totalCards(s.players[p].resources);
   if (canBuyDevCard(s) && (cards > 7 || level === 'easy' || victoryPoints(s, p) >= WIN_POINTS - 1)) return { type: 'buyDevCard' };
   if (canBuild(s, 'route') && cards > 7 && planRoute(s, p, level)) return buildAction(s, p, 'route', level, rng);

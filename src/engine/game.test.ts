@@ -32,14 +32,14 @@ describe('Gründungsphase', () => {
     expect(() => applyAction(s, { type: 'placeSetupOutpost', vertex: v })).toThrow();
   });
 
-  it('die Route muss am gerade gesetzten Außenposten liegen', () => {
+  it('die Straße muss an der gerade gesetzten Siedlung liegen', () => {
     let s = createGame(players(3), 1);
     s = applyAction(s, { type: 'placeSetupOutpost', vertex: 10 });
     const far = TOPOLOGY.edges.find((e) => e.a !== 10 && e.b !== 10)!.id;
     expect(() => applyAction(s, { type: 'placeSetupRoute', edge: far })).toThrow();
   });
 
-  it('der zweite Außenposten bringt Startrohstoffe', () => {
+  it('die zweite Siedlung bringt Startrohstoffe', () => {
     let s = createGame(players(2), 3);
     // Runde 1 für beide Spieler
     for (let i = 0; i < 2; i++) {
@@ -83,7 +83,7 @@ describe('Hauptphase', () => {
     expect(new Set(sums).size).toBeGreaterThan(8);
   });
 
-  it('Erträge: Außenposten 1, Station 2, Piratenfeld blockiert', () => {
+  it('Erträge: Siedlung 1, Stadt 2, Piratenfeld blockiert', () => {
     const s = finishSetup(createGame(players(3), 5));
     const tile = s.board.tiles.find((t) => t.number === 8)!;
     const res = { asteroid: 'ore', icefield: 'ice', nebula: 'crystal', biodome: 'food', gascloud: 'fuel' }[
@@ -134,18 +134,18 @@ describe('Hauptphase', () => {
     expect(s.players[0].resources.crystal).toBe(2);
     expect(s.bank.fuel + s.players.reduce((t, p) => t + p.resources.fuel, 0)).toBeLessThanOrEqual(BANK_START + 3);
 
-    // Station auf eigenem Außenposten
+    // Stadt auf eigener Siedlung
     const own = s.buildings.findIndex((b) => b?.owner === 0);
     s = applyAction(s, { type: 'build', kind: 'station', vertex: own });
     expect(s.buildings[own]).toEqual({ owner: 0, type: 'station' });
     expect(victoryPoints(s, 0)).toBe(3);
 
-    // Fremde Außenposten können nicht ausgebaut werden
+    // Fremde Siedlungen können nicht ausgebaut werden
     const other = s.buildings.findIndex((b) => b?.owner === 1);
     expect(() => applyAction(s, { type: 'build', kind: 'station', vertex: other })).toThrow();
   });
 
-  it('Außenposten braucht eigene Route und Abstand', () => {
+  it('Siedlung braucht eigene Straße und Abstand', () => {
     const s = finishSetup(createGame(players(3), 5));
     for (const v of legalOutposts(s, 0)) {
       expect(TOPOLOGY.vertices[v].edges.some((e) => s.routes[e] === 0)).toBe(true);
@@ -153,11 +153,11 @@ describe('Hauptphase', () => {
     }
   });
 
-  it('fremde Bauten unterbrechen Routen', () => {
+  it('fremde Bauten unterbrechen Straßen', () => {
     const s = finishSetup(createGame(players(2), 5));
     s.buildings = s.buildings.map(() => null);
     s.routes = s.routes.map(() => null);
-    // Spieler 0 hat eine Route, an deren Ende ein Außenposten von Spieler 1 steht
+    // Spieler 0 hat eine Straße, an deren Ende eine Siedlung von Spieler 1 steht
     const e = TOPOLOGY.edges[0];
     s.routes[e.id] = 0;
     s.buildings[e.b] = { owner: 1, type: 'outpost' };
@@ -171,7 +171,7 @@ describe('Hauptphase', () => {
     let s = finishSetup(createGame(players(2), 5));
     s = applyAction(s, { type: 'roll' });
     s.players[0].resources = { ore: 20, ice: 0, crystal: 0, food: 20, fuel: 0 };
-    // Start: 2 Außenposten (2 Punkte). Direkt 2 Stationen + 2 Außenposten dazusetzen → 8 Punkte.
+    // Start: 2 Siedlungen (2 Punkte). Direkt 2 Städte + 2 Siedlungen dazusetzen → 8 Punkte.
     const free = TOPOLOGY.vertices.map((v) => v.id).filter((v) => s.buildings[v] === null);
     let added = 0;
     for (const v of free) {
