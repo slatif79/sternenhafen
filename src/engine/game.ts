@@ -1,4 +1,4 @@
-// Spielzustand und Regeln von „Sternenhafen“.
+// Spielzustand und Regeln von „Siedler der Insel“.
 // Alles ist rein funktional: applyAction(state, action) liefert einen neuen Zustand.
 
 import { generateBoard, TOPOLOGY } from './board';
@@ -53,6 +53,10 @@ export interface Player {
   resources: ResourceCount;
   devCards: DevCard[];
   knightsPlayed: number;
+  /** Nur in der Sicht eines anderen Spielers gesetzt: Anzahl der verdeckten Rohstoffkarten */
+  handCount?: number;
+  /** Nur in der Sicht eines anderen Spielers gesetzt: Anzahl der verdeckten Entwicklungskarten */
+  devCount?: number;
 }
 
 export interface Building {
@@ -114,6 +118,8 @@ export interface GameState {
 export interface LogMeta {
   who: number[];
   you?: Record<number, string>;
+  /** Ertrag nach dem Würfeln (öffentlich) – die Oberfläche lässt dazu Karten fliegen */
+  gain?: Partial<ResourceCount>;
   /** Ausgespielte Entwicklungskarte – die Oberfläche zeigt dazu einen Schriftzug */
   devCard?: { player: number; card: DevCardType };
 }
@@ -239,6 +245,11 @@ export function victoryBreakdown(s: GameState, p: number) {
     largestFleet,
     total: settlements + cities * 2 + artifacts + longestRoute + largestFleet,
   };
+}
+
+/** Anzahl der Rohstoffkarten – funktioniert auch mit verdeckten Händen anderer Spieler */
+export function cardCount(p: Player): number {
+  return p.handCount ?? totalCards(p.resources);
 }
 
 export function victoryPoints(s: GameState, p: number): number {
@@ -493,7 +504,7 @@ export function produce(s: GameState, sum: number) {
     });
   }
   gains.forEach((g, p) => {
-    if (totalCards(g) > 0) addLog(s, `${s.players[p].name} erhält ${describe(g)}.`, [p], { [p]: `Du erhältst ${describe(g)}.` });
+    if (totalCards(g) > 0) addLog(s, `${s.players[p].name} erhält ${describe(g)}.`, [p], { [p]: `Du erhältst ${describe(g)}.` }, { gain: { ...g } });
   });
 }
 

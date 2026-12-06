@@ -1,7 +1,7 @@
 import { useState, type ReactNode } from 'react';
 import {
   canProposeTrade, hasCards, validTradeSides, type TradeOffer, type TradeResponse,
-  canBankTrade, canPlayDev, DEV_CARD_INFO, emptyResources, totalCards, tradeRatio, victoryPoints,
+  canBankTrade, canPlayDev, cardCount, DEV_CARD_INFO, emptyResources, totalCards, tradeRatio, victoryPoints,
   type Action, type DevCardType, type GameState, type ResourceCount,
 } from '../engine/game';
 import { RESOURCES, type Resource } from '../engine/types';
@@ -82,7 +82,7 @@ export function StealDialog({ game, victims, dispatch }: { game: GameState; vict
         {victims.map((v) => (
           <button key={v} onClick={() => dispatch({ type: 'steal', victim: v })}>
             <span className="dot" style={{ background: game.players[v].color }} /> {game.players[v].name}
-            <span className="muted"> · {totalCards(game.players[v].resources)} Karten</span>
+            <span className="muted"> · {cardCount(game.players[v])} Karten</span>
           </button>
         ))}
       </div>
@@ -343,7 +343,7 @@ function TradeComposer({
               return (
                 <button key={q} className={on ? 'active' : ''} onClick={() => setTo((t) => (on ? t.filter((x) => x !== q) : [...t, q]))}>
                   <span className="dot" style={{ background: game.players[q].color }} /> {game.players[q].name}
-                  <span className="muted small"> · {totalCards(game.players[q].resources)}</span>
+                  <span className="muted small"> · {cardCount(game.players[q])}</span>
                 </button>
               );
             })}

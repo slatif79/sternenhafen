@@ -1,7 +1,7 @@
 {
-  "name": "Sternenhafen",
-  "short_name": "Sternenhafen",
-  "description": "Rohstoff- und Handelsspiel im Weltraum für 2–4 Spieler",
+  "name": "Siedler der Insel",
+  "short_name": "Siedler",
+  "description": "Aufbau- und Handelsspiel für 2–4 Spieler",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",

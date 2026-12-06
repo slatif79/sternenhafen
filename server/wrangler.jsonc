@@ -1,0 +1,15 @@
+{
+  "$schema": "../node_modules/wrangler/config-schema.json",
+  "name": "siedler-der-insel",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-11-01",
+  "durable_objects": {
+    "bindings": [{ "name": "ROOMS", "class_name": "GameRoom" }]
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["GameRoom"] }],
+  "vars": {
+    // Seiten, die den Server benutzen dürfen (Komma-getrennt)
+    "ALLOWED_ORIGINS": "https://slatif79.github.io,http://localhost:5174,http://127.0.0.1:5174"
+  },
+  "observability": { "enabled": true }
+}

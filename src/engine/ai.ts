@@ -1,4 +1,4 @@
-// Computergegner für „Sternenhafen“.
+// Computergegner für „Siedler der Insel“.
 // aiAction() liefert für den Spieler, der gerade handeln muss (actor), genau eine regelkonforme Aktion.
 // Stufen: easy (zufälliger, kein Spielerhandel), medium (Heuristiken), hard (bessere Planung, spielt gegen den Führenden).
 

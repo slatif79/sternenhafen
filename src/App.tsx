@@ -1,31 +1,34 @@
 import { useState } from 'react';
 import { createGame, type GameState } from './engine/game';
 import { randomSeed } from './engine/rng';
-import { GameScreen } from './ui/GameScreen';
+import { LocalGame } from './ui/LocalGame';
+import { codeFromHash, OnlineScreen } from './ui/OnlineScreen';
 import { SetupScreen } from './ui/SetupScreen';
 
-export function App() {
-  const [game, setGame] = useState<GameState | null>(null);
-  const [gameId, setGameId] = useState(0);
+type Screen = { kind: 'setup' } | { kind: 'local'; game: GameState; id: number } | { kind: 'online' };
 
-  if (!game) {
+export function App() {
+  // Ein Link mit #raum=CODE öffnet direkt den Online-Raum
+  const [screen, setScreen] = useState<Screen>(() => (codeFromHash() ? { kind: 'online' } : { kind: 'setup' }));
+
+  if (screen.kind === 'online') return <OnlineScreen onBack={() => setScreen({ kind: 'setup' })} />;
+
+  if (screen.kind === 'local') {
     return (
-      <SetupScreen
-        onStart={(players) => {
-          setGame(createGame(players, randomSeed()));
-          setGameId((n) => n + 1);
+      <LocalGame
+        key={screen.id}
+        initial={screen.game}
+        onQuit={(force?: boolean) => {
+          if (force || window.confirm('Spiel wirklich verlassen? Der Spielstand geht verloren.')) setScreen({ kind: 'setup' });
         }}
       />
     );
   }
 
   return (
-    <GameScreen
-      key={gameId}
-      initial={game}
-      onQuit={(force?: boolean) => {
-        if (force || window.confirm('Spiel wirklich verlassen? Der Spielstand geht verloren.')) setGame(null);
-      }}
+    <SetupScreen
+      onStart={(players) => setScreen({ kind: 'local', game: createGame(players, randomSeed()), id: Date.now() })}
+      onOnline={() => setScreen({ kind: 'online' })}
     />
   );
 }

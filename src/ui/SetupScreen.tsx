@@ -13,7 +13,7 @@ interface Seat {
 
 const INITIAL: Seat[] = DEFAULT_NAMES.map((name, i) => ({ name, kind: i === 0 ? 'human' : 'ai', level: 'medium' }));
 
-export function SetupScreen({ onStart }: { onStart: (players: PlayerConfig[]) => void }) {
+export function SetupScreen({ onStart, onOnline }: { onStart: (players: PlayerConfig[]) => void; onOnline: () => void }) {
   const [count, setCount] = useState(4);
   const [seats, setSeats] = useState<Seat[]>(INITIAL);
   const [showRules, setShowRules] = useState(false);
@@ -34,7 +34,7 @@ export function SetupScreen({ onStart }: { onStart: (players: PlayerConfig[]) =>
   return (
     <div className="setup">
       <div className="setup-card">
-        <h1>✦ Sternenhafen</h1>
+        <h1>✦ Siedler der Insel</h1>
         <p className="muted">Baue Straßen, Siedlungen und Städte. Wer zuerst 10 Siegpunkte hat, gewinnt.</p>
 
         <h2>Anzahl Spieler</h2>
@@ -83,8 +83,9 @@ export function SetupScreen({ onStart }: { onStart: (players: PlayerConfig[]) =>
         {humans > 1 && <p className="muted small">Mehrere Menschen spielen abwechselnd an diesem Gerät.</p>}
 
         <button className="primary wide" disabled={humans === 0} onClick={start}>
-          Spiel starten
+          Spiel an diesem Gerät starten
         </button>
+        <button className="wide" onClick={onOnline}>🌐 Online spielen</button>
         <button className="wide link-btn" onClick={() => setShowRules(true)}>📖 Spielregeln</button>
       </div>
       {showRules && <RulesDialog onClose={() => setShowRules(false)} />}

@@ -754,3 +754,26 @@ button:disabled:active { transform: none; }
 .results-table .total { font-weight: 800; font-size: 1.1rem; color: var(--accent); }
 .results-table tr.winner { background: #ffffff0d; }
 .results-table tr.winner th::after { content: ' 🏆'; }
+
+/* ---------- Online ---------- */
+.text-input {
+  width: 100%;
+  font: inherit;
+  color: var(--text);
+  background: #0f1530;
+  border: 1px solid #34407a;
+  border-radius: 10px;
+  padding: 10px 12px;
+  min-height: 44px;
+  box-sizing: border-box;
+}
+.join-row { display: flex; gap: 8px; align-items: center; }
+.join-row .text-input { flex: 1; min-width: 0; }
+.code-input { text-transform: uppercase; letter-spacing: 0.2em; font-weight: 700; text-align: center; }
+.room-code { letter-spacing: 0.12em; color: var(--accent); }
+.lobby-row { min-height: 44px; }
+.lobby-name { flex: 1; min-width: 0; }
+.waiting { text-align: center; margin-top: 18px; }
+.conn-dot { width: 12px; height: 12px; border-radius: 50%; flex: none; margin: 0 4px; background: #e9a646; }
+.conn-dot.open { background: #6be38a; }
+.conn-dot.reconnecting, .conn-dot.connecting { animation: pulse 1s ease-in-out infinite; }

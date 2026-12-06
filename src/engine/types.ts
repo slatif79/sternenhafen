@@ -1,4 +1,4 @@
-// Grundlegende Spieltypen für „Sternenhafen“.
+// Grundlegende Spieltypen für „Siedler der Insel“.
 
 export type Resource = 'ore' | 'ice' | 'crystal' | 'food' | 'fuel';
 

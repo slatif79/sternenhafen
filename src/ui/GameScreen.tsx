@@ -1,9 +1,8 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
-import { aiAction, newMemo } from '../engine/ai';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
-  actor, applyAction, canBuild, canBuyDevCard, COSTS, GameError, LARGEST_FLEET_MIN, legalOutposts,
+  actor, canBuild, canBuyDevCard, cardCount, COSTS, LARGEST_FLEET_MIN, legalOutposts,
   legalPirateHexes, legalRoutes, legalSetupOutposts, legalSetupRoutes, legalStations, LONGEST_ROUTE_MIN,
-  longestRouteLength, piecesLeft, publicVictoryPoints, totalCards, victoryBreakdown,
+  longestRouteLength, piecesLeft, publicVictoryPoints, victoryBreakdown,
   DEV_CARD_INFO, type Action, type BuildKind, type DevCardType, type GameState, type ResourceCount,
 } from '../engine/game';
 import { RESOURCES, type Resource } from '../engine/types';
@@ -108,43 +107,45 @@ function BankCards({ bank }: { bank: ResourceCount }) {
   );
 }
 
-/** Wartezeiten der Computergegner in ms (im Schnellmodus ein Viertel davon) */
-const AI_DELAY = {
-  /** vor der ersten Aktion eines Zuges – Zeit für den Schriftzug „… ist am Zug“ */
-  turnStart: 2200,
-  /** nach dem Würfeln – Würfel ausrollen lassen, Erträge ansehen */
-  afterRoll: 2000,
-  /** nach dem Ausspielen einer Entwicklungskarte – Schriftzug lesen */
-  afterDevCard: 3000,
-  /** zwischen zwei Aktionen im Zug */
-  step: 1500,
-  /** Abwerfen und Antworten auf Handelsangebote */
-  quick: 1000,
-};
-
 /** Großer Schriftzug beim Spielerwechsel; per `key` bei jedem Wechsel neu eingehängt */
-function TurnBanner({ name, color, hidden }: { name: string; color: string; hidden: boolean }) {
+function TurnBanner({ name, color, hidden, you }: { name: string; color: string; hidden: boolean; you?: boolean }) {
   if (hidden) return null;
   return (
     <div className="turn-banner" aria-live="polite">
-      <span style={{ color }}>{name}</span> ist am Zug
+      {you ? <><span style={{ color }}>Du</span> bist am Zug</> : <><span style={{ color }}>{name}</span> ist am Zug</>}
     </div>
   );
 }
 
-export function GameScreen({ initial, onQuit }: { initial: GameState; onQuit: (force?: boolean) => void }) {
-  const [game, setGame] = useState(initial);
+export interface GameScreenProps {
+  game: GameState;
+  /** Aktion ausführen; liefert sofort eine Fehlermeldung oder null (online kommen Fehler über `serverError`) */
+  send: (action: Action) => string | null;
+  /** Online: der eigene Platz. Lokal nicht gesetzt → Spiel an einem Gerät (mit Übergabe bei mehreren Menschen) */
+  seat?: number;
+  /** Online: Plätze, die gerade die KI spielt (abwesende Menschen) */
+  aiSeats?: number[];
+  /** Online: Plätze von Menschen, die gerade nicht verbunden sind */
+  offlineSeats?: number[];
+  /** Online: Fehlermeldung des Servers, `key` ändert sich bei jeder neuen Meldung */
+  serverError?: { key: number; message: string } | null;
+  /** Lokal: Umschalter für schnelle Computergegner */
+  fast?: { on: boolean; toggle: () => void };
+  /** Zusätzliche Anzeige in der Kopfzeile (z. B. Verbindungsstatus) */
+  status?: ReactNode;
+  onQuit: (force?: boolean) => void;
+}
+
+export function GameScreen({ game, send, seat, aiSeats = [], offlineSeats = [], serverError, fast, status, onQuit }: GameScreenProps) {
+  const online = seat !== undefined;
   const [mode, setMode] = useState<BuildKind | null>(null);
   const [revealedFor, setRevealedFor] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [showLog, setShowLog] = useState(false);
   const [showRules, setShowRules] = useState(false);
   const [dialog, setDialog] = useState<'trade' | 'dev' | null>(null);
-  const [fast, setFast] = useState(false);
   const [soundOn, setSoundOn] = useState(() => isSoundOn());
   const toggleSound = () => setSoundOn((on) => (setSoundEnabled(!on), !on));
-  const aiMemo = useRef(newMemo());
-  const aiPace = useRef({ turnKey: '', lastWasRoll: false });
   const prevGame = useRef(game);
   const [devShow, setDevShow] = useState<{ key: number; logIdx: number; player: number; card: DevCardType }>();
   const [flyers, setFlyers] = useState<Flyer[]>([]);
@@ -199,10 +200,19 @@ export function GameScreen({ initial, onQuit }: { initial: GameState; onQuit: (f
         break;
       }
     }
+    // Nach Zugwechsel: Bau-Modus und offene Dialoge schließen
+    if (prev.current !== game.current || prev.turn !== game.turn) {
+      setMode(null);
+      setDialog(null);
+    }
     // Erträge nach dem Würfeln: Karten fliegen von den Stapeln zu den Spielern
-    if (prev.phase.kind === 'main' && !prev.phase.rolled && game.phase.kind === 'main' && game.phase.rolled && prev.turn === game.turn) {
-      const gains = game.players.map((p, i) => RESOURCES.flatMap((r) =>
-        Array<Resource>(Math.max(0, p.resources[r] - prev.players[i].resources[r])).fill(r)));
+    const added = game.log.length - prev.log.length;
+    if (added > 0 && added < 30) {
+      const gains: Resource[][] = game.players.map(() => []);
+      for (let i = prev.log.length; i < game.log.length; i++) {
+        const m = game.logMeta[i];
+        if (m?.gain) RESOURCES.forEach((r) => gains[m.who[0]].push(...Array<Resource>(m.gain![r] ?? 0).fill(r)));
+      }
       if (gains.some((g) => g.length)) launchFlyers(gains);
     }
     const vertices = game.buildings.flatMap((b, v) =>
@@ -218,13 +228,14 @@ export function GameScreen({ initial, onQuit }: { initial: GameState; onQuit: (f
   const me = game.players[acting];
   const humanIds = game.players.filter((p) => p.kind === 'human').map((p) => p.id);
   const humans = humanIds.length;
-  const actingHuman = me.kind === 'human';
+  /** Spielt gerade ein Mensch (und nicht die KI für einen Abwesenden)? */
+  const actingHuman = me.kind === 'human' && !aiSeats.includes(acting);
   const ended = game.phase.kind === 'ended';
-  const needsHandover = !ended && actingHuman && humans > 1 && revealedFor !== acting;
+  const needsHandover = !online && !ended && actingHuman && humans > 1 && revealedFor !== acting;
   /** Darf der Mensch am Gerät gerade etwas tun? */
-  const canAct = actingHuman && !needsHandover && !ended;
+  const canAct = online ? acting === seat && actingHuman && !ended : actingHuman && !needsHandover && !ended;
   /** Wessen Karten werden unten angezeigt? */
-  const viewer = actingHuman ? acting : humans === 1 ? humanIds[0] : revealedFor;
+  const viewer = online ? seat : actingHuman ? acting : humans === 1 ? humanIds[0] : revealedFor;
   const viewerRes = viewer === null || needsHandover ? null : game.players[viewer].resources;
   viewerRef.current = viewerRes ? viewer : null;
   const colors = game.players.map((p) => p.color);
@@ -233,21 +244,20 @@ export function GameScreen({ initial, onQuit }: { initial: GameState; onQuit: (f
   const idle = ph.kind === 'main' && ph.pending.kind === 'none';
 
   const dispatch = (action: Action) => {
-    try {
-      const next = applyAction(game, action);
-      setGame(next);
-      setError(null);
-      if (action.type === 'build' && !canBuild(next, action.kind)) setMode(null);
-      if (action.type === 'proposeTrade') setDialog(null);
-      if (action.type === 'endTurn') {
-        setMode(null);
-        setDialog(null);
-      }
-    } catch (e) {
-      if (e instanceof GameError) setError(e.message);
-      else throw e;
-    }
+    const err = send(action);
+    setError(err);
+    if (!err && action.type === 'proposeTrade') setDialog(null);
   };
+
+  // Bau-Modus beenden, sobald nichts mehr davon gebaut werden kann
+  useEffect(() => {
+    if (mode && !canBuild(game, mode)) setMode(null);
+  }, [game, mode]);
+
+  // Fehlermeldungen des Servers anzeigen
+  useEffect(() => {
+    if (serverError) setError(serverError.message);
+  }, [serverError]);
 
   // Welche Plätze sind gerade antippbar?
   const targets = useMemo(() => {
@@ -266,46 +276,13 @@ export function GameScreen({ initial, onQuit }: { initial: GameState; onQuit: (f
     return none;
   }, [game, ph, mode, canAct]);
 
-  // Schutz vor versehentlichem Verlassen/Neuladen während eines laufenden Spiels
+  // Schutz vor versehentlichem Verlassen/Neuladen während eines laufenden Spiels (online kann man wieder einsteigen)
   useEffect(() => {
-    if (ended) return;
+    if (ended || online) return;
     const warn = (e: BeforeUnloadEvent) => e.preventDefault();
     window.addEventListener('beforeunload', warn);
     return () => window.removeEventListener('beforeunload', warn);
-  }, [ended]);
-
-  // Computergegner: führt nach kurzer Pause eine Aktion aus
-  useEffect(() => {
-    if (ended || actingHuman) return;
-    const quick = pending && (pending.kind === 'discard' || pending.kind === 'trade');
-    const turnKey = `${game.phase.kind}-${game.turn}-${game.current}`;
-    const newTurn = aiPace.current.turnKey !== turnKey;
-    const justRolled = game.phase.kind === 'main' && game.phase.rolled && aiPace.current.lastWasRoll;
-    // Langsam genug zum Mitverfolgen: Pause zu Zugbeginn (Schriftzug), nach dem Würfeln und zwischen Aktionen
-    const devPlayed = !!game.logMeta[game.log.length - 1]?.devCard;
-    const base = newTurn ? AI_DELAY.turnStart
-      : devPlayed ? AI_DELAY.afterDevCard
-      : justRolled ? AI_DELAY.afterRoll
-      : quick ? AI_DELAY.quick : AI_DELAY.step;
-    const delay = fast ? Math.round(base * 0.25) : base;
-    const t = setTimeout(() => {
-      aiPace.current.turnKey = turnKey;
-      let next: GameState | null = null;
-      try {
-        const action = aiAction(game, aiMemo.current);
-        aiPace.current.lastWasRoll = action.type === 'roll';
-        next = applyAction(game, action);
-      } catch (e) {
-        console.error('KI-Fehler', e);
-        // Notfall: Zug beenden bzw. offenes Angebot schließen, damit das Spiel weiterläuft
-        for (const fallback of [{ type: 'endTurn' }, { type: 'cancelTrade' }, { type: 'roll' }] as Action[]) {
-          try { next = applyAction(game, fallback); break; } catch { /* nächster Versuch */ }
-        }
-      }
-      if (next) setGame(next);
-    }, delay);
-    return () => clearTimeout(t);
-  }, [game, ended, actingHuman, pending, fast]);
+  }, [ended, online]);
 
   const onVertexTap = (v: number) => {
     if (ph.kind === 'setup') dispatch({ type: 'placeSetupOutpost', vertex: v });
@@ -318,10 +295,11 @@ export function GameScreen({ initial, onQuit }: { initial: GameState; onQuit: (f
   const onHexTap = (h: number) => dispatch({ type: 'movePirate', hex: h });
 
   const hint = (() => {
-    if (!actingHuman && !ended) {
-      if (pending?.kind === 'discard') return 'wirft Karten ab …';
-      if (pending?.kind === 'trade') return acting === pending.from ? 'wählt einen Handel …' : 'prüft das Angebot …';
-      return 'ist am Zug … 🤖';
+    if (!canAct && !ended) {
+      const bot = actingHuman ? '' : ' 🤖';
+      if (pending?.kind === 'discard') return `wirft Karten ab …${bot}`;
+      if (pending?.kind === 'trade') return (acting === pending.from ? 'wählt einen Handel …' : 'prüft das Angebot …') + bot;
+      return `ist am Zug …${bot}`;
     }
     if (ph.kind === 'setup') {
       const round = ph.step < game.players.length ? 'erste' : 'zweite';
@@ -365,9 +343,14 @@ export function GameScreen({ initial, onQuit }: { initial: GameState; onQuit: (f
           <div key={p.id} data-chip={p.id} className={`player-chip ${p.id === game.current ? 'current' : ''}`} style={{ borderColor: p.color }}>
             <span className="dot" style={{ background: p.color }} />
             <span className="pname">{p.kind === 'ai' ? '🤖 ' : ''}{p.name}</span>
+            {offlineSeats.includes(p.id) && (
+              <span className="cards" title={aiSeats.includes(p.id) ? 'Nicht verbunden – die KI spielt solange' : 'Nicht verbunden'}>
+                {aiSeats.includes(p.id) ? '📴🤖' : '📴'}
+              </span>
+            )}
             {p.kind === 'ai' && <span className="level-tag">{LEVEL_LABEL[p.level]}</span>}
             <span className="vp" title="Siegpunkte (sichtbar)">★ {publicVictoryPoints(game, p.id)}</span>
-            <span className="cards" title="Rohstoffkarten">🂠 {totalCards(p.resources)}</span>
+            <span className="cards" title="Rohstoffkarten">🂠 {cardCount(p)}</span>
             {p.knightsPlayed > 0 && <span className="cards" title="Gespielte Raumjäger">🚀 {p.knightsPlayed}</span>}
             {game.longestRoute === p.id && <span className="award" title={`Längste Straße (ab ${LONGEST_ROUTE_MIN}) +2`}>🛣️</span>}
             {game.largestFleet === p.id && <span className="award" title={`Größte Flotte (ab ${LARGEST_FLEET_MIN}) +2`}>🛡️</span>}
@@ -376,9 +359,10 @@ export function GameScreen({ initial, onQuit }: { initial: GameState; onQuit: (f
         <button className={`icon-btn ${soundOn ? '' : 'off'}`} onClick={toggleSound} title={soundOn ? 'Ton aus' : 'Ton an'} aria-label={soundOn ? 'Ton aus' : 'Ton an'}>
           {soundOn ? '🔊' : '🔇'}
         </button>
-        {humans < game.players.length && (
-          <button className={`icon-btn ${fast ? 'active' : ''}`} onClick={() => setFast((f) => !f)} title="KI-Tempo" aria-label="KI-Tempo umschalten">
-            {fast ? '⏩' : '▶︎'}
+        {status}
+        {fast && humans < game.players.length && (
+          <button className={`icon-btn ${fast.on ? 'active' : ''}`} onClick={fast.toggle} title="KI-Tempo" aria-label="KI-Tempo umschalten">
+            {fast.on ? '⏩' : '▶︎'}
           </button>
         )}
         <button className="icon-btn" onClick={() => setShowRules(true)} title="Spielregeln" aria-label="Spielregeln">?</button>
@@ -414,7 +398,7 @@ export function GameScreen({ initial, onQuit }: { initial: GameState; onQuit: (f
             <div className="dev-banner-text">{logText(devShow.logIdx)}</div>
           </div>
         )}
-        <TurnBanner key={`${ph.kind}-${game.turn}-${game.current}`} name={game.players[game.current].name} color={game.players[game.current].color} hidden={ended} />
+        <TurnBanner key={`${ph.kind}-${game.turn}-${game.current}`} name={game.players[game.current].name} color={game.players[game.current].color} hidden={ended} you={online && game.current === seat} />
         </div>
       </main>
 
