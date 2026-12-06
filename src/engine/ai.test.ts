@@ -32,7 +32,7 @@ describe('Computergegner', () => {
     const avg = turns.reduce((a, b) => a + b, 0) / turns.length;
     // Partien sollen in vernünftiger Länge enden
     expect(avg).toBeLessThan(200);
-  });
+  }, 60_000); // Simulation: auf langsamen CI-Rechnern mehr Zeit lassen
 
   it('Schwer schlägt Leicht deutlich (Stufen machen einen Unterschied)', () => {
     const wins: Record<AiLevel, number> = { easy: 0, medium: 0, hard: 0 };
@@ -45,7 +45,7 @@ describe('Computergegner', () => {
     }
     expect(wins.hard).toBeGreaterThan(wins.easy * 1.5);
     expect(wins.medium).toBeGreaterThan(wins.easy);
-  });
+  }, 60_000);
 
   it('antwortet als Mitspieler auf Angebote eines Menschen', () => {
     let s = createGame([{ name: 'Mensch', kind: 'human' }, { name: 'KI', kind: 'ai', level: 'medium' }], 4);
