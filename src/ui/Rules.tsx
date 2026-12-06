@@ -1,6 +1,6 @@
 import { useEffect, useRef } from 'react';
 import { COSTS, DEV_CARD_INFO, type GameState } from '../engine/game';
-import { RESOURCES } from '../engine/types';
+import { RESOURCES, TERRAIN_RESOURCE } from '../engine/types';
 import { Sheet } from './Dialogs';
 import { RESOURCE_STYLE, TERRAIN_STYLE } from './theme';
 
@@ -19,9 +19,9 @@ export function RulesDialog({ onClose }: { onClose: () => void }) {
         <h3>Felder & Rohstoffe</h3>
         <ul>
           {(['asteroid', 'icefield', 'nebula', 'biodome', 'gascloud'] as const).map((t) => (
-            <li key={t}>{TERRAIN_STYLE[t].icon} {TERRAIN_STYLE[t].name}</li>
+            <li key={t}>{TERRAIN_STYLE[t].icon} {TERRAIN_STYLE[t].name} → {RESOURCE_STYLE[TERRAIN_RESOURCE[t]!].name}</li>
           ))}
-          <li>Der leere Raum liefert nichts – hier startet das Piratenschiff 🏴‍☠️.</li>
+          <li>Die Wüste liefert nichts – hier startet das Piratenschiff 🏴‍☠️.</li>
         </ul>
         <p>Würfelt jemand die Zahl eines Feldes, erhält jeder mit Außenposten an diesem Feld 1 Rohstoff, mit Station 2.</p>
 

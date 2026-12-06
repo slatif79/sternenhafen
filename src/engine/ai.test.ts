@@ -63,7 +63,7 @@ describe('Computergegner', () => {
     while (actor(s) !== 0 || (s.phase.kind === 'main' && s.phase.pending.kind !== 'none')) s = applyAction(s, aiAction(s, memo, rng));
     s.players[0].resources = { ore: 4, ice: 0, crystal: 0, food: 0, fuel: 0 };
     s.players[1].resources = { ore: 0, ice: 3, crystal: 0, food: 0, fuel: 0 };
-    // großzügiges Angebot: 2 Erz für 1 Eis
+    // großzügiges Angebot: 2 Erz für 1 Wolle
     s = applyAction(s, { type: 'proposeTrade', give: { ore: 2 }, get: { ice: 1 }, to: [1] });
     expect(actor(s)).toBe(1);
     s = applyAction(s, aiAction(s, memo, rng));

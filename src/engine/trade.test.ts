@@ -28,7 +28,7 @@ describe('Handel zwischen Spielern', () => {
     expect(actor(s)).toBe(p);
     expect(() => applyAction(s, { type: 'completeTrade', with: others[0] })).toThrow(); // hat abgelehnt
 
-    // Gegenangebot annehmen: p gibt 1 Erz, bekommt 1 Treibstoff
+    // Gegenangebot annehmen: p gibt 1 Erz, bekommt 1 Lehm
     const t = applyAction(s, { type: 'completeTrade', with: others[2] });
     expect(t.players[p].resources).toMatchObject({ ore: 1, fuel: 3 });
     expect(t.players[others[2]].resources).toMatchObject({ ore: 3, fuel: 1 });
@@ -72,7 +72,7 @@ describe('Handel zwischen Spielern', () => {
     expect(() => applyAction(s, { type: 'proposeTrade', give: { ore: 1 }, get: { fuel: 1 }, to: [p] })).toThrow();
 
     let t = applyAction(s, { type: 'proposeTrade', give: { ore: 1 }, get: { fuel: 3 }, to: [q] });
-    // q hat nur 2 Treibstoff → Annehmen nicht möglich, Gegenangebot über eigene Karten hinaus auch nicht
+    // q hat nur 2 Lehm → Annehmen nicht möglich, Gegenangebot über eigene Karten hinaus auch nicht
     expect(() => applyAction(t, { type: 'respondTrade', player: q, response: { type: 'accept' } })).toThrow();
     expect(() => applyAction(t, {
       type: 'respondTrade', player: q, response: { type: 'counter', give: { fuel: 5 }, get: { ore: 1 } },

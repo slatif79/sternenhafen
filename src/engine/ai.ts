@@ -32,7 +32,7 @@ type Goal = BuildKind | 'devCard';
 
 /** Stellschrauben der Stufe „Schwer“ (per Simulation abgestimmt). */
 export const HARD_TUNING = {
-  /** Gewicht für Erz/Nahrung bei der Platzwahl (Stationen + Karten) */
+  /** Gewicht für Erz/Getreide bei der Platzwahl (Stationen + Karten) */
   cityWeight: 1,
   /** Mindestgewinn, damit ein Tausch angenommen wird */
   tradeThreshold: 0.5,

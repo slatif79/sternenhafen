@@ -8,6 +8,7 @@ import {
 } from '../engine/game';
 import { RESOURCES } from '../engine/types';
 import { BoardView } from './BoardView';
+import { Dice3D } from './Dice3D';
 import {
   DevCardsDialog, DiscardDialog, StealDialog, TradeDialog, TradeRespondDialog, TradeResultDialog,
 } from './Dialogs';
@@ -26,7 +27,15 @@ function Cost({ cost }: { cost: Partial<ResourceCount> }) {
   );
 }
 
-const DIE_FACES = ['', '⚀', '⚁', '⚂', '⚃', '⚄', '⚅'];
+/** Großer Schriftzug beim Spielerwechsel; per `key` bei jedem Wechsel neu eingehängt */
+function TurnBanner({ name, color, hidden }: { name: string; color: string; hidden: boolean }) {
+  if (hidden) return null;
+  return (
+    <div className="turn-banner" aria-live="polite">
+      <span style={{ color }}>{name}</span> ist am Zug
+    </div>
+  );
+}
 
 export function GameScreen({ initial, onQuit }: { initial: GameState; onQuit: (force?: boolean) => void }) {
   const [game, setGame] = useState(initial);
@@ -219,13 +228,8 @@ export function GameScreen({ initial, onQuit }: { initial: GameState; onQuit: (f
           onHexTap={onHexTap}
           flash={flash}
         />
-        {game.dice && (
-          <div className={`dice ${game.dice[0] + game.dice[1] === 7 ? 'seven' : ''}`} aria-label={`Wurf: ${game.dice[0] + game.dice[1]}`}>
-            <span>{DIE_FACES[game.dice[0]]}</span>
-            <span>{DIE_FACES[game.dice[1]]}</span>
-            <strong>{game.dice[0] + game.dice[1]}</strong>
-          </div>
-        )}
+        {game.dice && <Dice3D key={game.turn} dice={game.dice} rollKey={game.turn} />}
+        <TurnBanner key={`${ph.kind}-${game.turn}-${game.current}`} name={game.players[game.current].name} color={game.players[game.current].color} hidden={ended} />
         </div>
         <InfoCard resources={viewerRes} />
       </main>

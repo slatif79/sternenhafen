@@ -17,6 +17,10 @@ const hexPoints = (cx: number, cy: number, size = HEX_INSET) =>
 
 const { hexes, vertices, edges } = TOPOLOGY;
 
+/** Feldbild deckt genau das (eingerückte) Sechseck ab: Spitze oben, Breite √3·r, Höhe 2·r */
+const TILE_W = Math.sqrt(3) * HEX_INSET;
+const TILE_H = 2 * HEX_INSET;
+
 /** Endpunkte einer Kante, an beiden Enden etwas eingekürzt */
 function edgeLine(edgeId: number, shrink = 0.2) {
   const e = edges[edgeId];
@@ -69,7 +73,16 @@ const Terrain = memo(function Terrain({ board }: { board: Board }) {
         return (
           <g key={t.hexId} className="tile">
             <polygon points={hexPoints(hex.x, hex.y)} fill={style.color} />
-            {style.icon && <text x={hex.x} y={hex.y - 0.48} className="tile-icon">{style.icon}</text>}
+            <image
+              href={style.image}
+              x={hex.x - TILE_W / 2}
+              y={hex.y - TILE_H / 2}
+              width={TILE_W}
+              height={TILE_H}
+              preserveAspectRatio="none"
+              className="tile-img"
+            />
+            <polygon points={hexPoints(hex.x, hex.y)} className="tile-edge" />
             {t.number !== null && (
               <g className={`token ${hot ? 'hot' : ''}`}>
                 <circle cx={hex.x} cy={hex.y + 0.18} r={0.34} />

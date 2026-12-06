@@ -135,7 +135,7 @@ export class GameError extends Error {}
 export const emptyResources = (): ResourceCount => ({ ore: 0, ice: 0, crystal: 0, food: 0, fuel: 0 });
 
 export const RESOURCE_NAMES: Record<Resource, string> = {
-  ore: 'Erz', ice: 'Eis', crystal: 'Kristall', food: 'Nahrung', fuel: 'Treibstoff',
+  ore: 'Erz', ice: 'Wolle', crystal: 'Holz', food: 'Getreide', fuel: 'Lehm',
 };
 
 export const DEV_CARD_INFO: Record<DevCardType, { name: string; icon: string; text: string }> = {

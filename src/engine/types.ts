@@ -2,7 +2,7 @@
 
 export type Resource = 'ore' | 'ice' | 'crystal' | 'food' | 'fuel';
 
-export const RESOURCES: Resource[] = ['ore', 'ice', 'crystal', 'food', 'fuel'];
+export const RESOURCES: Resource[] = ['crystal', 'fuel', 'ice', 'food', 'ore'];
 
 export type Terrain = 'asteroid' | 'icefield' | 'nebula' | 'biodome' | 'gascloud' | 'void';
 
