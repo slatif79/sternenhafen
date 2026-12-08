@@ -6,7 +6,7 @@ import {
   DEV_CARD_INFO, type Action, type BuildKind, type DevCardType, type GameState, type ResourceCount,
 } from '../engine/game';
 import { RESOURCES, type Resource } from '../engine/types';
-import { BoardView } from './BoardView';
+import { BoardView, type Preview } from './BoardView';
 import { Dice3D } from './Dice3D';
 import { StartRollOverlay } from './StartRoll';
 import { atVeryStart } from '../engine/pacing';
@@ -80,8 +80,8 @@ function Awards({ game, viewer }: { game: GameState; viewer: number | null }) {
   );
 }
 
-/** Zeiten der Karten-Flug-Animation in ms: Start nach dem Ausrollen der Würfel */
-const FLY = { start: 1150, gap: 140, duration: 850 };
+/** Zeiten der Karten-Flug-Animation in ms: Start erst, wenn die Würfel liegen und die Summe steht */
+const FLY = { start: 1600, gap: 160, duration: 850 };
 let flyerId = 0;
 
 interface Flyer {
@@ -156,6 +156,14 @@ export function GameScreen({ game, send, seat, aiSeats = [], offlineSeats = [], 
   /** Zählt Landungen pro Rohstoff, damit die Handkarte kurz aufleuchtet */
   const [landed, setLanded] = useState<{ key: number; res: Resource[]; at: number }>({ key: 0, res: [], at: 0 });
   const viewerRef = useRef<number | null>(null);
+  /**
+   * Karten, die noch unterwegs sind: Sie zählen erst, wenn sie gelandet sind (bei der Hand bzw. dem Spieler),
+   * und verlassen den Bankstapel erst, wenn sie losfliegen.
+   */
+  const [unlanded, setUnlanded] = useState<{ id: number; player: number; res: Resource }[]>([]);
+  const [undeparted, setUndeparted] = useState<{ id: number; res: Resource }[]>([]);
+  /** Gewählter Bauplatz, der noch bestätigt werden muss */
+  const [pick, setPick] = useState<{ action: Action; preview: Omit<Preview, 'color'> } | null>(null);
 
   /** Startet die Flug-Animation: Karte vom Stapel zur eigenen Hand bzw. zum Spielerchip */
   const launchFlyers = (gains: Resource[][]) => {
@@ -165,18 +173,25 @@ export function GameScreen({ game, send, seat, aiSeats = [], offlineSeats = [], 
       const mine = player === viewerRef.current;
       const target = mine ? null : document.querySelector(`[data-chip="${player}"]`);
       rs.forEach((r) => {
+        const id = ++flyerId;
+        const delay = FLY.start + n++ * FLY.gap;
+        // Zähler erst ändern, wenn die Karte losfliegt bzw. ankommt
+        setUndeparted((u) => [...u, { id, res: r }]);
+        setUnlanded((u) => [...u, { id, player, res: r }]);
+        setTimeout(() => setUndeparted((u) => u.filter((x) => x.id !== id)), delay);
+        setTimeout(() => setUnlanded((u) => u.filter((x) => x.id !== id)), delay + FLY.duration);
         const from = document.querySelector(`[data-bank="${r}"]`)?.getBoundingClientRect();
         const to = (mine ? document.querySelector(`[data-hand="${r}"]`) : target)?.getBoundingClientRect();
         if (!from || !to) return;
         list.push({
-          id: ++flyerId,
+          id,
           res: r,
           mine,
           x: from.left,
           y: from.top,
           dx: to.left + to.width / 2 - (from.left + from.width / 2),
           dy: to.top + to.height / 2 - (from.top + from.height / 2),
-          delay: FLY.start + n++ * FLY.gap,
+          delay,
         });
       });
     });
@@ -196,6 +211,8 @@ export function GameScreen({ game, send, seat, aiSeats = [], offlineSeats = [], 
     const prev = prevGame.current;
     prevGame.current = game;
     if (prev === game) return;
+    // Neuer Spielstand → eine offene Bau-Auswahl gilt nicht mehr
+    setPick(null);
     // Ausgespielte Entwicklungskarte → großer Schriftzug
     for (let i = game.log.length - 1; i >= prev.log.length; i--) {
       const dev = game.logMeta[i]?.devCard;
@@ -240,7 +257,16 @@ export function GameScreen({ game, send, seat, aiSeats = [], offlineSeats = [], 
   const canAct = online ? acting === seat && actingHuman && !ended : actingHuman && !needsHandover && !ended;
   /** Wessen Karten werden unten angezeigt? */
   const viewer = online ? seat : actingHuman ? acting : humans === 1 ? humanIds[0] : revealedFor;
-  const viewerRes = viewer === null || needsHandover ? null : game.players[viewer].resources;
+  /** Rohstoffe, wie sie gerade angezeigt werden: noch fliegende Karten zählen noch nicht */
+  const shownRes = (p: number): ResourceCount => {
+    const res = { ...game.players[p].resources };
+    unlanded.forEach((u) => u.player === p && (res[u.res] = Math.max(0, res[u.res] - 1)));
+    return res;
+  };
+  const shownCount = (p: number) => Math.max(0, cardCount(game.players[p]) - unlanded.filter((u) => u.player === p).length);
+  const shownBank = { ...game.bank };
+  undeparted.forEach((u) => (shownBank[u.res] += 1));
+  const viewerRes = viewer === null || needsHandover ? null : shownRes(viewer);
   viewerRef.current = viewerRes ? viewer : null;
   const colors = game.players.map((p) => p.color);
   const ph = game.phase;
@@ -288,14 +314,27 @@ export function GameScreen({ game, send, seat, aiSeats = [], offlineSeats = [], 
     return () => window.removeEventListener('beforeunload', warn);
   }, [ended, online]);
 
+  // Bauplatz antippen wählt ihn nur aus; gebaut wird erst nach Bestätigung (oder zweitem Antippen)
+  const choose = (action: Action, preview: Omit<Preview, 'color'>) => {
+    const same = pick && pick.preview.vertex === preview.vertex && pick.preview.edge === preview.edge;
+    if (same) confirmPick();
+    else setPick({ action, preview });
+  };
+  const confirmPick = () => {
+    if (!pick) return;
+    setPick(null);
+    dispatch(pick.action);
+  };
   const onVertexTap = (v: number) => {
-    if (ph.kind === 'setup') dispatch({ type: 'placeSetupOutpost', vertex: v });
-    else if (mode === 'outpost' || mode === 'station') dispatch({ type: 'build', kind: mode, vertex: v });
+    if (ph.kind === 'setup') choose({ type: 'placeSetupOutpost', vertex: v }, { type: 'outpost', vertex: v });
+    else if (mode === 'outpost' || mode === 'station') choose({ type: 'build', kind: mode, vertex: v }, { type: mode, vertex: v });
   };
   const onEdgeTap = (e: number) => {
-    if (ph.kind === 'setup') dispatch({ type: 'placeSetupRoute', edge: e });
-    else dispatch({ type: 'build', kind: 'route', edge: e });
+    if (ph.kind === 'setup') choose({ type: 'placeSetupRoute', edge: e }, { type: 'route', edge: e });
+    else choose({ type: 'build', kind: 'route', edge: e }, { type: 'route', edge: e });
   };
+  // Bau-Modus gewechselt → Auswahl verwerfen
+  useEffect(() => setPick(null), [mode]);
   const onHexTap = (h: number) => dispatch({ type: 'movePirate', hex: h });
 
   const hint = (() => {
@@ -354,7 +393,7 @@ export function GameScreen({ game, send, seat, aiSeats = [], offlineSeats = [], 
             )}
             {p.kind === 'ai' && <span className="level-tag">{LEVEL_LABEL[p.level]}</span>}
             <span className="vp" title="Siegpunkte (sichtbar)">★ {publicVictoryPoints(game, p.id)}</span>
-            <span className="cards" title="Rohstoffkarten">🂠 {cardCount(p)}</span>
+            <span className="cards" title="Rohstoffkarten">🂠 {shownCount(p.id)}</span>
             {p.knightsPlayed > 0 && <span className="cards" title="Gespielte Raumjäger">🚀 {p.knightsPlayed}</span>}
             {game.longestRoute === p.id && <span className="award" title={`Längste Straße (ab ${LONGEST_ROUTE_MIN}) +2`}>🛣️</span>}
             {game.largestFleet === p.id && <span className="award" title={`Größte Flotte (ab ${LARGEST_FLEET_MIN}) +2`}>🛡️</span>}
@@ -389,10 +428,21 @@ export function GameScreen({ game, send, seat, aiSeats = [], offlineSeats = [], 
           onEdgeTap={onEdgeTap}
           onHexTap={onHexTap}
           flash={flash}
+          preview={pick && canAct ? { ...pick.preview, color: me.color } : null}
         />
+        {pick && canAct && (
+          <div className="confirm-bar">
+            <span>
+              {pick.preview.type === 'route' ? 'Straße' : pick.preview.type === 'station' ? 'Stadt' : 'Siedlung'} hier{' '}
+              {ph.kind === 'setup' ? 'setzen' : 'bauen'}?
+            </span>
+            <button className="primary" onClick={confirmPick}>✓ {ph.kind === 'setup' ? 'Setzen' : 'Bauen'}</button>
+            <button onClick={() => setPick(null)} aria-label="Auswahl verwerfen">✕</button>
+          </div>
+        )}
         <div className="dice-corner">
           {game.dice && <Dice3D key={game.turn} dice={game.dice} rollKey={game.turn} />}
-          <BankCards bank={game.bank} />
+          <BankCards bank={shownBank} />
         </div>
         {devShow && (
           <div key={devShow.key} className="dev-banner" style={{ borderColor: game.players[devShow.player].color }} aria-live="polite">

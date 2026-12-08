@@ -25,6 +25,8 @@ export const HAND_LIMIT = 7;
 export const LONGEST_ROUTE_MIN = 5;
 export const LARGEST_FLEET_MIN = 3;
 export const PLAYER_COLORS = ['#ff4d6d', '#3d8bff', '#f5f5fa', '#ffd84d'];
+/** Namen der Farben – so heißen auch die Computergegner */
+export const COLOR_NAMES = ['Rot', 'Blau', 'Weiß', 'Gelb'];
 
 const DECK: DevCardType[] = [
   ...Array<DevCardType>(14).fill('knight'),
@@ -201,6 +203,8 @@ export function rollForStart(n: number, rng: () => number): StartRoll {
 export interface CreateOptions {
   /** Startspieler fest vorgeben statt auszuwürfeln (für Tests) */
   starter?: number;
+  /** Zahlenchips ganz zufällig verteilen (6 und 8 dürfen nebeneinander liegen) */
+  randomNumbers?: boolean;
 }
 
 export function createGame(configs: PlayerConfig[], seed: number, opts: CreateOptions = {}): GameState {
@@ -215,7 +219,7 @@ export function createGame(configs: PlayerConfig[], seed: number, opts: CreateOp
   const bank = emptyResources();
   RESOURCES.forEach((r) => (bank[r] = BANK_START));
   return {
-    board: generateBoard(seed),
+    board: generateBoard(seed, { randomNumbers: opts.randomNumbers }),
     players: configs.map((c, id) => ({
       id,
       name: c.name,

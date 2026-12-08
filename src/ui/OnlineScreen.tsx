@@ -191,10 +191,11 @@ function Lobby({ room, seat, conn, onLeave }: { room: RoomInfo; seat: number; co
     return () => clearTimeout(t);
   }, [copied]);
 
-  const config = (count: number, i?: number, patch?: { kind: 'open' | 'ai'; level: AiLevel }) =>
+  const config = (count: number, i?: number, patch?: { kind: 'open' | 'ai'; level: AiLevel }, randomNumbers = room.randomNumbers) =>
     conn.send({
       t: 'config',
       count,
+      randomNumbers,
       seats: room.seats.map((s, j) =>
         j === i && patch ? patch : { kind: s.kind === 'ai' ? 'ai' : 'open', level: s.level },
       ),
@@ -277,6 +278,21 @@ function Lobby({ room, seat, conn, onLeave }: { room: RoomInfo; seat: number; co
             {s.kind === 'ai' && !isHost && <div className="muted small level-row">{LEVEL_LABEL[s.level]}</div>}
           </div>
         ))}
+
+        {isHost ? (
+          <>
+        <h2>Zahlen auf den Feldern</h2>
+        <div className="segmented">
+          <button className={!room.randomNumbers ? 'active' : ''} onClick={() => config(room.count, undefined, undefined, false)}>Ausgewogen</button>
+          <button className={room.randomNumbers ? 'active' : ''} onClick={() => config(room.count, undefined, undefined, true)}>Ganz zufällig</button>
+        </div>
+        <p className="muted small">
+          {room.randomNumbers ? 'Alles ist möglich – z. B. zwei 8er nebeneinander.' : 'Die roten 6er und 8er liegen nie nebeneinander.'}
+        </p>
+          </>
+        ) : (
+          <p className="muted small">Zahlen auf den Feldern: {room.randomNumbers ? 'ganz zufällig' : 'ausgewogen (6 und 8 nie nebeneinander)'}</p>
+        )}
 
         {conn.error && <p className="error small">{conn.error.message}</p>}
         {isHost ? (

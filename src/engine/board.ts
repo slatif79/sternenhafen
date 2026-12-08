@@ -19,8 +19,29 @@ const NUMBER_POOL = [2, 3, 3, 4, 4, 5, 5, 6, 6, 8, 8, 9, 9, 10, 10, 11, 11, 12];
 
 const HARBOR_POOL: HarborKind[] = ['any', 'any', 'any', 'any', 'ore', 'ice', 'crystal', 'food', 'fuel'];
 
-/** Abstände zwischen Häfen entlang der 30 Küstenkanten (Summe 30). */
-const HARBOR_SPACING = [3, 3, 4, 3, 3, 4, 3, 3, 4];
+/**
+ * Küstenkanten nach dem Wasserfeld gruppiert, an dem sie liegen – reihum um die Insel.
+ * Der Wasserring hat 18 Felder: 6 Ecken mit 1 Küstenkante, 12 Seiten mit 2.
+ */
+export function waterRing(topo: Topology = TOPOLOGY): number[][] {
+  const groups = new Map<string, { angle: number; edges: number[] }>();
+  for (const id of topo.coastEdges) {
+    const e = topo.edges[id];
+    const land = topo.hexes[e.hexes[0]];
+    const a = topo.vertices[e.a];
+    const b = topo.vertices[e.b];
+    // Mittelpunkt des Wasserfelds: Landfeld an der Kante gespiegelt
+    const wx = a.x + b.x - land.x;
+    const wy = a.y + b.y - land.y;
+    const key = `${wx.toFixed(2)},${wy.toFixed(2)}`;
+    const g = groups.get(key) ?? { angle: Math.atan2(wy, wx), edges: [] };
+    g.edges.push(id);
+    groups.set(key, g);
+  }
+  return [...groups.values()].sort((p, q) => p.angle - q.angle).map((g) => g.edges);
+}
+
+const WATER_RING = waterRing();
 
 const isHot = (n: number | null) => n === 6 || n === 8;
 
@@ -31,7 +52,12 @@ export function hotNumbersSeparated(tiles: Tile[], topo: Topology = TOPOLOGY): b
   );
 }
 
-export function generateBoard(seed: number): Board {
+export interface BoardOptions {
+  /** Zahlenchips ganz zufällig verteilen (6 und 8 dürfen dann auch nebeneinander liegen) */
+  randomNumbers?: boolean;
+}
+
+export function generateBoard(seed: number, opts: BoardOptions = {}): Board {
   const rng = createRng(seed);
   const topo = TOPOLOGY;
 
@@ -45,17 +71,16 @@ export function generateBoard(seed: number): Board {
       terrain,
       number: terrain === 'void' ? null : numbers[n++],
     }));
-    if (hotNumbersSeparated(tiles, topo)) break;
+    if (opts.randomNumbers || hotNumbersSeparated(tiles, topo)) break;
   }
 
   const kinds = shuffle(HARBOR_POOL, rng);
-  const offset = Math.floor(rng() * topo.coastEdges.length);
-  const harbors: Harbor[] = [];
-  let pos = offset;
-  HARBOR_SPACING.forEach((step, i) => {
-    harbors.push({ edgeId: topo.coastEdges[pos % topo.coastEdges.length], kind: kinds[i] });
-    pos += step;
-  });
+  // Jedes zweite Wasserfeld bekommt einen Hafen – so liegt zwischen zwei Häfen immer ein freies Wasserfeld
+  const parity = rng() < 0.5 ? 0 : 1;
+  const harbors: Harbor[] = WATER_RING.filter((_, i) => i % 2 === parity).map((group, i) => ({
+    edgeId: group[Math.floor(rng() * group.length)],
+    kind: kinds[i],
+  }));
 
   const pirateHex = tiles.find((t) => t.terrain === 'void')!.hexId;
   return { seed, tiles, harbors, pirateHex };

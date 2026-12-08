@@ -137,7 +137,7 @@ export class GameRoom extends DurableObject<Env> {
           break;
         }
         case 'config':
-          configure(room, this.seatOf(att), msg.count, Array.isArray(msg.seats) ? msg.seats : []);
+          configure(room, this.seatOf(att), msg.count, Array.isArray(msg.seats) ? msg.seats : [], msg.randomNumbers);
           break;
         case 'start':
           start(room, this.seatOf(att), now);

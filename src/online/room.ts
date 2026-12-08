@@ -1,7 +1,7 @@
 // Raum-Logik des Online-Servers – ohne Cloudflare-Abhängigkeiten, damit sie testbar bleibt.
 // Das Durable Object (server/src/index.ts) kümmert sich nur um Verbindungen, Speicher und Wecker.
 import { newMemo, type AiMemo } from '../engine/ai';
-import { actor, applyAction, createGame, GameError, type Action, type AiLevel, type GameState } from '../engine/game';
+import { actor, applyAction, COLOR_NAMES, createGame, GameError, type Action, type AiLevel, type GameState } from '../engine/game';
 import { aiDelay, aiStep, newPace, type AiPace } from '../engine/pacing';
 import { randomSeed } from '../engine/rng';
 import { AWAY_TAKEOVER_MS, ROOM_TTL_MS, type RoomInfo, type SeatKind } from './protocol';
@@ -28,12 +28,15 @@ export interface RoomData {
   /** Zeitpunkt der nächsten KI-Aktion (null = Mensch ist dran) */
   aiDueAt: number | null;
   lastActivity: number;
+  /** Zahlenchips ganz zufällig verteilen */
+  randomNumbers?: boolean;
 }
 
 export class RoomError extends Error {}
 
 const MAX_SEATS = 4;
-const AI_NAMES = ['Nova', 'Orion', 'Vega', 'Lyra'];
+/** Computergegner heißen wie ihre Farbe */
+const AI_NAMES = COLOR_NAMES;
 
 export function createRoom(code: string, now: number): RoomData {
   return {
@@ -76,12 +79,19 @@ export function join(d: RoomData, name: unknown, token: string | undefined, newT
 }
 
 /** Gastgeber stellt Platzanzahl und KI-Plätze ein (nur vor Spielbeginn) */
-export function configure(d: RoomData, by: number, count: number, seats: { kind: 'open' | 'ai'; level: AiLevel }[]) {
+export function configure(
+  d: RoomData,
+  by: number,
+  count: number,
+  seats: { kind: 'open' | 'ai'; level: AiLevel }[],
+  randomNumbers?: unknown,
+) {
   if (by !== d.host) throw new RoomError('Nur der Gastgeber kann den Raum einstellen.');
   if (d.game) throw new RoomError('Das Spiel läuft schon.');
   if (!Number.isInteger(count) || count < 2 || count > MAX_SEATS) throw new RoomError('2 bis 4 Plätze.');
   if (d.seats.some((s, i) => i >= count && s.kind === 'human')) throw new RoomError('Auf diesen Plätzen sitzen schon Spieler.');
   d.count = count;
+  if (typeof randomNumbers === 'boolean') d.randomNumbers = randomNumbers;
   seats.slice(0, MAX_SEATS).forEach((cfg, i) => {
     const s = d.seats[i];
     if (s.kind === 'human') return;
@@ -102,6 +112,7 @@ export function start(d: RoomData, by: number, now: number) {
   d.game = createGame(
     d.seats.slice(0, d.count).map((s) => ({ name: s.name, kind: s.kind === 'human' ? 'human' : 'ai', level: s.level })),
     randomSeed(),
+    { randomNumbers: !!d.randomNumbers },
   );
   schedule(d, now);
 }
@@ -199,6 +210,7 @@ export function roomInfo(d: RoomData, isConnected: (seat: number) => boolean): R
     host: d.host,
     count: d.count,
     started: d.game !== null,
+    randomNumbers: !!d.randomNumbers,
     seats: d.seats.map((s, i) => ({
       kind: s.kind,
       name: s.name,

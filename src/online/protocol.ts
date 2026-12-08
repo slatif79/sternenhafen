@@ -22,11 +22,13 @@ export interface RoomInfo {
   count: number;
   seats: SeatInfo[];
   started: boolean;
+  /** Zahlenchips ganz zufällig verteilen */
+  randomNumbers: boolean;
 }
 
 export type ClientMsg =
   | { t: 'join'; name: string; token?: string }
-  | { t: 'config'; count: number; seats: { kind: 'open' | 'ai'; level: AiLevel }[] }
+  | { t: 'config'; count: number; seats: { kind: 'open' | 'ai'; level: AiLevel }[]; randomNumbers?: boolean }
   | { t: 'start' }
   | { t: 'action'; action: Action }
   | { t: 'ping' };

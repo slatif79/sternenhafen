@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { generateBoard, hotNumbersSeparated, pips, TOPOLOGY } from './board';
+import { generateBoard, hotNumbersSeparated, pips, TOPOLOGY, waterRing } from './board';
 
 describe('Topologie', () => {
   it('hat 19 Felder, 54 Ecken, 72 Kanten und 30 Küstenkanten', () => {
@@ -53,7 +53,23 @@ describe('Brett-Generator', () => {
         expect(used.has(e.a) || used.has(e.b)).toBe(false);
         used.add(e.a).add(e.b);
       }
+      // Zwischen zwei Häfen liegt immer ein Wasserfeld ohne Hafen
+      const ring = waterRing();
+      const withHarbor = ring.map((g) => b.harbors.some((h) => g.includes(h.edgeId)));
+      expect(withHarbor.filter(Boolean)).toHaveLength(9);
+      withHarbor.forEach((has, i) => expect(has && withHarbor[(i + 1) % ring.length]).toBe(false));
     }
+  });
+
+  it('kennt den Wasserring', () => {
+    const ring = waterRing();
+    expect(ring).toHaveLength(18);
+    expect(ring.map((g) => g.length).sort()).toEqual([...Array(6).fill(1), ...Array(12).fill(2)]);
+  });
+
+  it('verteilt Zahlen auf Wunsch ganz zufällig', () => {
+    const boards = Array.from({ length: 40 }, (_, i) => generateBoard(i + 1, { randomNumbers: true }));
+    expect(boards.some((b) => !hotNumbersSeparated(b.tiles))).toBe(true);
   });
 
   it('berechnet Wahrscheinlichkeitspunkte', () => {

@@ -141,6 +141,16 @@ function BuildingShape({ x, y, type, color }: { x: number; y: number; type: Buil
   );
 }
 
+/** Angenehme, für alle Spieler gleiche Farbe der möglichen Bauplätze */
+const TARGET_COLOR = '#ffe9a8';
+
+export interface Preview {
+  type: Building['type'] | 'route';
+  vertex?: number;
+  edge?: number;
+  color: string;
+}
+
 interface Props {
   board: Board;
   buildings: (Building | null)[];
@@ -153,14 +163,16 @@ interface Props {
   flash?: { key: number; vertices: number[]; edges: number[]; hexes: number[]; color: string };
   /** Farbe des Spielers, der gerade etwas platziert (für die Vorschau) */
   activeColor?: string;
+  /** Ausgewählter, noch nicht bestätigter Bauplatz */
+  preview?: Preview | null;
   onVertexTap?: (id: number) => void;
   onEdgeTap?: (id: number) => void;
   onHexTap?: (id: number) => void;
 }
 
 export function BoardView({
-  board, buildings, routes, colors, targetVertices = [], targetEdges = [], targetHexes = [], activeColor = '#fff',
-  onVertexTap, onEdgeTap, onHexTap, flash,
+  board, buildings, routes, colors, targetVertices = [], targetEdges = [], targetHexes = [],
+  onVertexTap, onEdgeTap, onHexTap, flash, preview,
 }: Props) {
   const svgRef = useRef<SVGSVGElement>(null);
   const { view, reset, zoomBy, wasDragged } = usePanZoom(svgRef);
@@ -180,7 +192,7 @@ export function BoardView({
               key={`th${id}`}
               points={hexPoints(hexes[id].x, hexes[id].y, 0.88)}
               className="target target-hex"
-              stroke={activeColor}
+              stroke={TARGET_COLOR}
               onClick={tap(onHexTap, id)}
             />
           ))}
@@ -218,16 +230,31 @@ export function BoardView({
           {/* Mögliche Bauplätze */}
           {targetEdges.map((id) => (
             <g key={`te${id}`} className="target" onClick={tap(onEdgeTap, id)}>
-              <line {...edgeLine(id)} className="target-edge" stroke={activeColor} />
+              <line {...edgeLine(id)} className="target-edge" stroke={TARGET_COLOR} />
               <line {...edgeLine(id, 0.1)} className="hit-edge" />
             </g>
           ))}
           {targetVertices.map((id) => (
             <g key={`tv${id}`} className="target" onClick={tap(onVertexTap, id)}>
-              <circle cx={vertices[id].x} cy={vertices[id].y} r={0.17} className="target-vertex" stroke={activeColor} />
+              <circle cx={vertices[id].x} cy={vertices[id].y} r={0.17} className="target-vertex" stroke={TARGET_COLOR} />
               <circle cx={vertices[id].x} cy={vertices[id].y} r={0.38} className="hit-vertex" />
             </g>
           ))}
+
+          {/* Vorschau des gewählten Bauplatzes (wartet auf Bestätigung) */}
+          {preview && (
+            <g className="preview" style={{ color: preview.color }}>
+              {preview.edge !== undefined && (
+                <>
+                  <line {...edgeLine(preview.edge)} className="route-outline" />
+                  <line {...edgeLine(preview.edge)} stroke={preview.color} className="route-fill" />
+                </>
+              )}
+              {preview.vertex !== undefined && preview.type !== 'route' && (
+                <BuildingShape x={vertices[preview.vertex].x} y={vertices[preview.vertex].y} type={preview.type} color={preview.color} />
+              )}
+            </g>
+          )}
         </g>
       </svg>
 

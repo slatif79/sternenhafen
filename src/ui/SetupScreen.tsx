@@ -1,8 +1,9 @@
 import { useState } from 'react';
 import { RulesDialog } from './Rules';
-import { PLAYER_COLORS, type AiLevel, type PlayerConfig, type PlayerKind } from '../engine/game';
+import { COLOR_NAMES, PLAYER_COLORS, type AiLevel, type CreateOptions, type PlayerConfig, type PlayerKind } from '../engine/game';
 
-const DEFAULT_NAMES = ['Spieler 1', 'Nova', 'Orion', 'Vega'];
+/** Computergegner heißen wie ihre Farbe */
+const DEFAULT_NAMES = ['Spieler 1', ...COLOR_NAMES.slice(1)];
 export const LEVEL_LABEL: Record<AiLevel, string> = { easy: 'Leicht', medium: 'Mittel', hard: 'Schwer' };
 
 interface Seat {
@@ -13,10 +14,11 @@ interface Seat {
 
 const INITIAL: Seat[] = DEFAULT_NAMES.map((name, i) => ({ name, kind: i === 0 ? 'human' : 'ai', level: 'medium' }));
 
-export function SetupScreen({ onStart, onOnline }: { onStart: (players: PlayerConfig[]) => void; onOnline: () => void }) {
+export function SetupScreen({ onStart, onOnline }: { onStart: (players: PlayerConfig[], opts: CreateOptions) => void; onOnline: () => void }) {
   const [count, setCount] = useState(4);
   const [seats, setSeats] = useState<Seat[]>(INITIAL);
   const [showRules, setShowRules] = useState(false);
+  const [randomNumbers, setRandomNumbers] = useState(false);
   const active = seats.slice(0, count);
   const humans = active.filter((s) => s.kind === 'human').length;
 
@@ -25,10 +27,11 @@ export function SetupScreen({ onStart, onOnline }: { onStart: (players: PlayerCo
   const start = () =>
     onStart(
       active.map((s, i) => ({
-        name: s.name.trim() || (s.kind === 'ai' ? `KI ${i + 1}` : `Spieler ${i + 1}`),
+        name: s.name.trim() || (s.kind === 'ai' ? COLOR_NAMES[i] : `Spieler ${i + 1}`),
         kind: s.kind,
         level: s.level,
       })),
+      { randomNumbers },
     );
 
   return (
@@ -78,6 +81,15 @@ export function SetupScreen({ onStart, onOnline }: { onStart: (players: PlayerCo
             )}
           </div>
         ))}
+
+        <h2>Zahlen auf den Feldern</h2>
+        <div className="segmented">
+          <button className={!randomNumbers ? 'active' : ''} onClick={() => setRandomNumbers(false)}>Ausgewogen</button>
+          <button className={randomNumbers ? 'active' : ''} onClick={() => setRandomNumbers(true)}>Ganz zufällig</button>
+        </div>
+        <p className="muted small">
+          {randomNumbers ? 'Alles ist möglich – z. B. zwei 8er nebeneinander.' : 'Die roten 6er und 8er liegen nie nebeneinander.'}
+        </p>
 
         {humans === 0 && <p className="error small">Mindestens ein Mensch muss mitspielen.</p>}
         {humans > 1 && <p className="muted small">Mehrere Menschen spielen abwechselnd an diesem Gerät.</p>}

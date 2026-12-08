@@ -27,7 +27,7 @@ export function App() {
 
   return (
     <SetupScreen
-      onStart={(players) => setScreen({ kind: 'local', game: createGame(players, randomSeed()), id: Date.now() })}
+      onStart={(players, opts) => setScreen({ kind: 'local', game: createGame(players, randomSeed(), opts), id: Date.now() })}
       onOnline={() => setScreen({ kind: 'online' })}
     />
   );
