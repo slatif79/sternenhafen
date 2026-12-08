@@ -1,10 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { newMemo } from '../engine/ai';
-import { actor, legalSetupOutposts } from '../engine/game';
+import { aiAction, newMemo } from '../engine/ai';
+import { actor, applyAction, createGame, legalSetupOutposts, type GameState } from '../engine/game';
+import { createRng } from '../engine/rng';
 import { viewFor } from '../engine/view';
 import { AWAY_TAKEOVER_MS } from './protocol';
 import {
-  act, aiControls, configure, connected, createRoom, disconnected, join, nextWake, RoomError, start, tick,
+  act, aiControls, configure, connected, createRoom, disconnected, join, nextWake, RoomError, start, tick, upgradeRoom,
+  type RoomData,
 } from './room';
 
 let n = 0;
@@ -89,5 +91,45 @@ describe('Online-Raum', () => {
     configure(d, 0, 2, [{ kind: 'open', level: 'medium' }, { kind: 'ai', level: 'easy' }]);
     start(d, 0, 0);
     expect(JSON.stringify(viewFor(d.game!, 0))).not.toContain('"rngState":' + d.game!.rngState + ',');
+  });
+
+  it('Handelsangebot übersteht die Übertragung als JSON (wer antworten muss, bleibt gleich)', () => {
+    let s: GameState = createGame(
+      [{ name: 'Anna', kind: 'human' }, { name: 'Ben', kind: 'human' }, { name: 'Rot', kind: 'ai', level: 'medium' }],
+      7,
+      { starter: 0 },
+    );
+    const memo = newMemo();
+    const rng = createRng(1);
+    while (s.phase.kind === 'setup') s = applyAction(s, aiAction(s, memo, rng));
+    s = applyAction(s, { type: 'roll' });
+    while (s.phase.kind === 'main' && s.phase.pending.kind !== 'none') s = applyAction(s, aiAction(s, memo, rng));
+    s.players[0].resources = { ore: 2, ice: 0, crystal: 0, food: 0, fuel: 0 };
+    s = applyAction(s, { type: 'proposeTrade', give: { ore: 1 }, get: { ice: 1 }, to: [1, 2] });
+    expect(actor(s)).toBe(1);
+
+    const sent = JSON.parse(JSON.stringify(viewFor(s, 0))) as GameState;
+    expect(actor(sent)).toBe(1);
+    expect(actor(JSON.parse(JSON.stringify(viewFor(s, 1))) as GameState)).toBe(1);
+
+    s = applyAction(s, { type: 'respondTrade', player: 1, response: { type: 'decline' } });
+    expect(actor(s)).toBe(2);
+    s = applyAction(s, aiAction(s, memo, rng));
+    expect(actor(JSON.parse(JSON.stringify(s)) as GameState)).toBe(0);
+  });
+
+  it('passt gespeicherte Räume mit altem Handelsformat an', () => {
+    const d = createRoom('ABCDE', 0);
+    join(d, 'Anna', undefined, tok);
+    configure(d, 0, 3, [{ kind: 'open', level: 'medium' }, { kind: 'ai', level: 'medium' }, { kind: 'ai', level: 'medium' }]);
+    start(d, 0, 0);
+    // altes Format: undefined = nicht gefragt, null = Antwort steht aus
+    d.game!.phase = {
+      kind: 'main', rolled: true, devPlayed: false,
+      pending: { kind: 'trade', from: 0, give: { ore: 1 }, get: { ice: 1 }, responses: [undefined, null, { type: 'decline' }] as never },
+    } as never;
+    const up = upgradeRoom(d as RoomData);
+    const ph = up.game!.phase;
+    expect(ph.kind === 'main' && ph.pending.kind === 'trade' && ph.pending.responses).toEqual([null, 'open', { type: 'decline' }]);
   });
 });

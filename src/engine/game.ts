@@ -88,8 +88,11 @@ export interface TradeOffer {
   from: number;
   give: Partial<ResourceCount>;
   get: Partial<ResourceCount>;
-  /** Index = Spieler; undefined = nicht gefragt, null = Antwort steht noch aus */
-  responses: (TradeResponse | null | undefined)[];
+  /**
+   * Index = Spieler; 'open' = Antwort steht noch aus, null = nicht gefragt.
+   * (Kein `undefined`: das geht bei der Übertragung als JSON verloren und würde zu null.)
+   */
+  responses: (TradeResponse | 'open' | null)[];
 }
 
 export type Phase =
@@ -264,7 +267,7 @@ export function actor(s: GameState): number {
     if (i >= 0) return i;
   }
   if (s.phase.kind === 'main' && s.phase.pending.kind === 'trade') {
-    const i = s.phase.pending.responses.findIndex((r) => r === null);
+    const i = s.phase.pending.responses.findIndex((r) => r === 'open');
     if (i >= 0) return i;
   }
   return s.current;
@@ -589,7 +592,7 @@ export function canProposeTrade(s: GameState): boolean {
 /** Was würde der Abschluss mit Spieler `w` konkret tauschen? (aus Sicht des Anbietenden) */
 export function tradeTerms(offer: TradeOffer, w: number): { give: Partial<ResourceCount>; get: Partial<ResourceCount> } | null {
   const r = offer.responses[w];
-  if (!r) return null;
+  if (!r || r === 'open') return null;
   if (r.type === 'accept') return { give: offer.give, get: offer.get };
   if (r.type === 'counter') return { give: r.get, get: r.give };
   return null;
@@ -844,7 +847,7 @@ export function applyAction(state: GameState, action: Action): GameState {
       if (!hasCards(s, p, action.give)) throw new GameError('So viele Karten hast du nicht.');
       const to = [...new Set(action.to)].filter((q) => q !== p && q >= 0 && q < s.players.length);
       if (to.length === 0) throw new GameError('Wähle mindestens einen Mitspieler.');
-      const responses: (TradeResponse | null | undefined)[] = s.players.map((_, q) => (to.includes(q) ? null : undefined));
+      const responses: TradeOffer['responses'] = s.players.map((_, q) => (to.includes(q) ? 'open' : null));
       setPending(s, { kind: 'trade', from: p, give: { ...action.give }, get: { ...action.get }, responses });
       addLog(s, `${name} bietet ${describe(action.give)} für ${describe(action.get)}.`, [p, ...to], {
         [p]: `Du bietest ${describe(action.give)} für ${describe(action.get)}.`,
@@ -857,7 +860,7 @@ export function applyAction(state: GameState, action: Action): GameState {
       if (phase.kind !== 'main' || phase.pending.kind !== 'trade') throw new GameError('Es gibt kein offenes Angebot.');
       const offer = phase.pending;
       const q = action.player;
-      if (offer.responses[q] !== null) throw new GameError('Dieser Spieler muss nicht antworten.');
+      if (offer.responses[q] !== 'open') throw new GameError('Dieser Spieler muss nicht antworten.');
       const r = action.response;
       if (r.type === 'accept' && !hasCards(s, q, offer.get)) throw new GameError('Dafür hast du nicht genug Karten.');
       if (r.type === 'counter') {
@@ -884,7 +887,7 @@ export function applyAction(state: GameState, action: Action): GameState {
     case 'completeTrade': {
       if (phase.kind !== 'main' || phase.pending.kind !== 'trade') throw new GameError('Es gibt kein offenes Angebot.');
       const offer = phase.pending;
-      if (offer.responses.some((r) => r === null)) throw new GameError('Es haben noch nicht alle geantwortet.');
+      if (offer.responses.includes('open')) throw new GameError('Es haben noch nicht alle geantwortet.');
       const terms = tradeTerms(offer, action.with);
       if (!terms) throw new GameError('Mit diesem Spieler gibt es keinen Handel.');
       if (!hasCards(s, p, terms.give) || !hasCards(s, action.with, terms.get)) {
@@ -902,7 +905,7 @@ export function applyAction(state: GameState, action: Action): GameState {
 
     case 'cancelTrade': {
       if (phase.kind !== 'main' || phase.pending.kind !== 'trade') throw new GameError('Es gibt kein offenes Angebot.');
-      if (phase.pending.responses.some((r) => r === null)) throw new GameError('Es haben noch nicht alle geantwortet.');
+      if (phase.pending.responses.includes('open')) throw new GameError('Es haben noch nicht alle geantwortet.');
       phase.pending = { kind: 'none' };
       addLog(s, `${name} zieht das Angebot zurück.`, [p]);
       return s;

@@ -9,6 +9,7 @@ import {
 import {
   act, configure, connected, createRoom, disconnected, expired, join, nextWake, RoomError, roomInfo, start, tick,
   type RoomData,
+  upgradeRoom,
 } from '../../src/online/room';
 
 interface Env {
@@ -78,7 +79,8 @@ export class GameRoom extends DurableObject<Env> {
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
     ctx.blockConcurrencyWhile(async () => {
-      this.room = (await ctx.storage.get<RoomData>('room')) ?? null;
+      const stored = await ctx.storage.get<RoomData>('room');
+      this.room = stored ? upgradeRoom(stored) : null;
     });
   }
 

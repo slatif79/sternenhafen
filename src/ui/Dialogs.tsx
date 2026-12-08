@@ -412,7 +412,7 @@ export function TradeResultDialog({ game, offer, dispatch }: { game: GameState; 
       <p className="small own-cards"><span className="muted">Deine Karten:</span> <CardsInline cards={game.players[p].resources} /></p>
       <div className="choice-list">
         {offer.responses.map((r, q) => {
-          if (!r) return null;
+          if (!r || r === 'open') return null;
           const pl = game.players[q];
           return (
             <div key={q} className="response-row">
@@ -441,7 +441,7 @@ export function TradeResultDialog({ game, offer, dispatch }: { game: GameState; 
         })}
       </div>
       <button className="wide" onClick={() => dispatch({ type: 'cancelTrade' })}>
-        {offer.responses.some((r) => r && r.type !== 'decline') ? 'Doch nicht handeln' : 'Schließen'}
+        {offer.responses.some((r) => r && r !== 'open' && r.type !== 'decline') ? 'Doch nicht handeln' : 'Schließen'}
       </button>
     </Sheet>
   );

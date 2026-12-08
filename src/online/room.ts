@@ -53,6 +53,22 @@ export function createRoom(code: string, now: number): RoomData {
   };
 }
 
+/**
+ * Gespeicherte Räume aus älteren Versionen anpassen: Früher stand bei Handelsangeboten `null` für
+ * „Antwort steht aus“ und `undefined` für „nicht gefragt“ – jetzt 'open' bzw. null.
+ */
+export function upgradeRoom(d: RoomData): RoomData {
+  const ph = d.game?.phase;
+  if (ph?.kind === 'main' && ph.pending.kind === 'trade') {
+    const rs = ph.pending.responses as unknown[];
+    if (rs.includes(undefined) || rs.length < d.game!.players.length) {
+      ph.pending.responses = d.game!.players.map((_, q) =>
+        rs[q] === null ? 'open' : rs[q] === undefined ? null : (rs[q] as (typeof ph.pending.responses)[number]));
+    }
+  }
+  return d;
+}
+
 export function cleanName(name: unknown): string {
   const n = typeof name === 'string' ? name.replace(/\s+/g, ' ').trim().slice(0, 16) : '';
   if (!n) throw new RoomError('Bitte gib einen Namen ein.');

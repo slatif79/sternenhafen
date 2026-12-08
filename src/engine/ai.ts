@@ -560,6 +560,8 @@ function respondToTrade(s: GameState, offer: TradeOffer, p: number, level: AiLev
   return { type: 'respondTrade', player: p, response: { type: accept ? 'accept' : 'decline' } };
 }
 
+const isAccept = (r: TradeOffer['responses'][number]) => r !== null && r !== 'open' && r.type === 'accept';
+
 function completeOwnTrade(s: GameState, offer: TradeOffer, level: AiLevel, rng: Rng): Action {
   const p = offer.from;
   const options = offer.responses
@@ -567,7 +569,7 @@ function completeOwnTrade(s: GameState, offer: TradeOffer, level: AiLevel, rng: 
     .filter((o): o is { q: number; terms: NonNullable<ReturnType<typeof tradeTerms>> } => o.terms !== null)
     .filter((o) => canAfford(s.players[p].resources, o.terms.give) && canAfford(s.players[o.q].resources, o.terms.get))
     // Annahmen des eigenen Angebots sind gewollt; Gegenangebote werden geprüft
-    .filter((o) => offer.responses[o.q]?.type === 'accept' ||
+    .filter((o) => isAccept(offer.responses[o.q]) ||
       wouldAcceptTrade(s, p, o.q, o.terms.get, o.terms.give, level === 'easy' ? 'medium' : level, rng));
   const best = bestOf(options, (o) => tradeGain(s, p, o.terms.get, o.terms.give, level, rng), rng);
   return best ? { type: 'completeTrade', with: best.q } : { type: 'cancelTrade' };
