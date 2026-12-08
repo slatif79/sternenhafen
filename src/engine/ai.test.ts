@@ -35,7 +35,7 @@ describe('Computergegner', () => {
   }, 60_000); // Simulation: auf langsamen CI-Rechnern mehr Zeit lassen
 
   it('Schwer schlägt Leicht deutlich (Stufen machen einen Unterschied)', () => {
-    const wins: Record<AiLevel, number> = { easy: 0, medium: 0, hard: 0 };
+    const wins: Record<AiLevel, number> = { easy: 0, medium: 0, hard: 0, ruthless: 0 };
     for (let seed = 100; seed < 160; seed++) {
       // Sitzreihenfolge rotieren, damit der Startvorteil fair verteilt ist
       const base: AiLevel[] = ['easy', 'hard', 'medium'];
@@ -45,6 +45,31 @@ describe('Computergegner', () => {
     }
     expect(wins.hard).toBeGreaterThan(wins.easy * 1.5);
     expect(wins.medium).toBeGreaterThan(wins.easy);
+  }, 60_000);
+
+  it('Gottlos spielt regelkonform gegen Menschen und raubt nur Menschen aus', () => {
+    for (let seed = 1; seed <= 10; seed++) {
+      // „Menschen“ werden hier von der KI (Stufe Schwer) gesteuert
+      let s = createGame(
+        [0, 1, 2, 3].map((i) => (i % 2 === 0
+          ? { name: `M${i}`, kind: 'human' as const, level: 'hard' as AiLevel }
+          : { name: `G${i}`, kind: 'ai' as const, level: 'ruthless' as AiLevel })),
+        seed,
+      );
+      const memo = newMemo();
+      const rng = createRng(seed);
+      let n = 0;
+      while (s.phase.kind !== 'ended' && n++ < 20000) {
+        const p = actor(s);
+        const a = aiAction(s, memo, rng);
+        if (a.type === 'steal' && s.players[p].level === 'ruthless' && s.phase.kind === 'main' && s.phase.pending.kind === 'steal') {
+          const victims = s.phase.pending.victims;
+          if (victims.some((v) => s.players[v].kind === 'human')) expect(s.players[a.victim].kind).toBe('human');
+        }
+        s = applyAction(s, a);
+      }
+      expect(s.phase.kind).toBe('ended');
+    }
   }, 60_000);
 
   it('antwortet als Mitspieler auf Angebote eines Menschen', () => {

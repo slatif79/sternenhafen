@@ -4,7 +4,10 @@ import { COLOR_NAMES, PLAYER_COLORS, type AiLevel, type CreateOptions, type Play
 
 /** Computergegner heißen wie ihre Farbe */
 const DEFAULT_NAMES = ['Spieler 1', ...COLOR_NAMES.slice(1)];
-export const LEVEL_LABEL: Record<AiLevel, string> = { easy: 'Leicht', medium: 'Mittel', hard: 'Schwer' };
+export const LEVEL_LABEL: Record<AiLevel, string> = { easy: 'Leicht', medium: 'Mittel', hard: 'Schwer', ruthless: 'Gottlos' };
+export const AI_LEVELS: AiLevel[] = ['easy', 'medium', 'hard', 'ruthless'];
+/** Kurze Erklärung der Stufe „Gottlos“ */
+export const RUTHLESS_HINT = 'Gottlos: spielt wie Schwer, aber alles gegen die Menschen – Räuber, Handel, Plätze wegschnappen. Ohne zu schummeln.';
 
 interface Seat {
   name: string;
@@ -72,7 +75,7 @@ export function SetupScreen({ onStart, onOnline }: { onStart: (players: PlayerCo
             </div>
             {seat.kind === 'ai' && (
               <div className="segmented mini level-row">
-                {(['easy', 'medium', 'hard'] as AiLevel[]).map((l) => (
+                {AI_LEVELS.map((l) => (
                   <button key={l} className={seat.level === l ? 'active' : ''} onClick={() => update(i, { level: l })}>
                     {LEVEL_LABEL[l]}
                   </button>
@@ -91,6 +94,7 @@ export function SetupScreen({ onStart, onOnline }: { onStart: (players: PlayerCo
           {randomNumbers ? 'Alles ist möglich – z. B. zwei 8er nebeneinander.' : 'Die roten 6er und 8er liegen nie nebeneinander.'}
         </p>
 
+        {active.some((s) => s.kind === 'ai' && s.level === 'ruthless') && <p className="muted small">😈 {RUTHLESS_HINT}</p>}
         {humans === 0 && <p className="error small">Mindestens ein Mensch muss mitspielen.</p>}
         {humans > 1 && <p className="muted small">Mehrere Menschen spielen abwechselnd an diesem Gerät.</p>}
 

@@ -95,7 +95,7 @@ export function configure(
   seats.slice(0, MAX_SEATS).forEach((cfg, i) => {
     const s = d.seats[i];
     if (s.kind === 'human') return;
-    const level: AiLevel = cfg.level === 'easy' || cfg.level === 'hard' ? cfg.level : 'medium';
+    const level: AiLevel = cfg.level === 'easy' || cfg.level === 'hard' || cfg.level === 'ruthless' ? cfg.level : 'medium';
     d.seats[i] = cfg.kind === 'ai' ? { kind: 'ai', name: AI_NAMES[i], level } : { kind: 'open', name: '', level };
   });
 }

@@ -35,7 +35,7 @@ describe('Brett-Generator', () => {
       const b = generateBoard(seed);
       const counts: Record<string, number> = {};
       b.tiles.forEach((t) => (counts[t.terrain] = (counts[t.terrain] ?? 0) + 1));
-      expect(counts).toEqual({ biodome: 4, icefield: 4, gascloud: 4, asteroid: 3, nebula: 3, void: 1 });
+      expect(counts).toEqual({ biodome: 4, icefield: 4, gascloud: 3, asteroid: 3, nebula: 4, void: 1 });
 
       const numbers = b.tiles.map((t) => t.number).filter((n) => n !== null).sort((x, y) => x! - y!);
       expect(numbers).toEqual([2, 3, 3, 4, 4, 5, 5, 6, 6, 8, 8, 9, 9, 10, 10, 11, 11, 12]);

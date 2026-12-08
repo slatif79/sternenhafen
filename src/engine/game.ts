@@ -8,7 +8,8 @@ import { RESOURCES, TERRAIN_RESOURCE, type Board, type Resource } from './types'
 export type ResourceCount = Record<Resource, number>;
 export type BuildKind = 'route' | 'outpost' | 'station';
 export type PlayerKind = 'human' | 'ai';
-export type AiLevel = 'easy' | 'medium' | 'hard';
+/** Stufen der Computergegner; „ruthless“ (Gottlos) spielt wie „hard“, aber gezielt gegen die Menschen */
+export type AiLevel = 'easy' | 'medium' | 'hard' | 'ruthless';
 export type DevCardType = 'knight' | 'routes' | 'plenty' | 'monopoly' | 'point';
 
 export const COSTS: Record<BuildKind | 'devCard', Partial<ResourceCount>> = {

@@ -3,7 +3,7 @@ import { PLAYER_COLORS, type AiLevel } from '../engine/game';
 import { CODE_LENGTH, isRoomCode, type RoomInfo } from '../online/protocol';
 import { createRoomOnServer, hasToken, saveName, savedName, useRoom, type ConnStatus } from '../online/useRoom';
 import { GameScreen } from './GameScreen';
-import { LEVEL_LABEL } from './SetupScreen';
+import { AI_LEVELS, LEVEL_LABEL } from './SetupScreen';
 
 /** Raumcode aus der Adresse lesen (…#raum=ABCDE) */
 export function codeFromHash(): string | null {
@@ -268,7 +268,7 @@ function Lobby({ room, seat, conn, onLeave }: { room: RoomInfo; seat: number; co
             </div>
             {s.kind === 'ai' && isHost && (
               <div className="segmented mini level-row">
-                {(['easy', 'medium', 'hard'] as AiLevel[]).map((l) => (
+                {AI_LEVELS.map((l) => (
                   <button key={l} className={s.level === l ? 'active' : ''} onClick={() => config(room.count, i, { kind: 'ai', level: l })}>
                     {LEVEL_LABEL[l]}
                   </button>

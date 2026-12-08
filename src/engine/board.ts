@@ -9,9 +9,9 @@ export const TOPOLOGY: Topology = buildTopology(2);
 const TERRAIN_POOL: Terrain[] = [
   ...Array<Terrain>(4).fill('biodome'),
   ...Array<Terrain>(4).fill('icefield'),
-  ...Array<Terrain>(4).fill('gascloud'),
-  ...Array<Terrain>(3).fill('asteroid'),
-  ...Array<Terrain>(3).fill('nebula'),
+  ...Array<Terrain>(3).fill('gascloud'), // Lehm
+  ...Array<Terrain>(3).fill('asteroid'), // Erz
+  ...Array<Terrain>(4).fill('nebula'), // Holz
   'void',
 ];
 

@@ -1,6 +1,8 @@
 // Computergegner für „Siedler der Insel“.
 // aiAction() liefert für den Spieler, der gerade handeln muss (actor), genau eine regelkonforme Aktion.
-// Stufen: easy (zufälliger, kein Spielerhandel), medium (Heuristiken), hard (bessere Planung, spielt gegen den Führenden).
+// Stufen: easy (zufälliger, kein Spielerhandel), medium (Heuristiken), hard (bessere Planung, spielt gegen den Führenden),
+// ruthless „Gottlos“ (wie hard, aber alles gegen die Menschen: Räuber, Handel, Plätze wegschnappen – ohne zu schummeln
+// und ohne Absprachen mit anderen Computergegnern, die es neutral behandelt).
 
 import { pips, TOPOLOGY } from './board';
 import {
@@ -42,7 +44,31 @@ export const HARD_TUNING = {
   leaderVp: 8,
 };
 
-const PROPOSAL_LIMIT: Record<AiLevel, number> = { easy: 0, medium: 1, hard: 1 };
+/**
+ * Stellschrauben der Startplatz-Wahl. Per Simulation geprüft: Ein Abzug für fehlendes Holz/Lehm halbiert,
+ * wie oft die KI ohne einen der beiden startet (31 % → 15 %), ohne schwächer zu spielen. Stärkere Gewichte
+ * senken das weiter, kosten aber Siege – die Zahlen auf den Feldern zählen am Ende mehr.
+ */
+export const SETUP_TUNING = {
+  enabled: true,
+  /** Abzug, wenn nach der zweiten Siedlung Holz bzw. Lehm ganz fehlt */
+  missingWoodBrick: 2,
+  /** Abzug für jeden anderen fehlenden Rohstoff */
+  missingOther: 0.8,
+};
+
+/** Stellschrauben der Stufe „Gottlos“ */
+export const RUTHLESS_TUNING = {
+  /** Wie stark zählt, einem Menschen einen guten Platz wegzunehmen (Gründung / später) */
+  denySetup: 0.4,
+  deny: 0.5,
+  /** Ab so vielen Punkten eines Menschen wird gar nicht mehr mit ihm gehandelt */
+  noTradeVp: 6,
+  /** Mindestvorteil für die KI bei einem Tausch mit einem Menschen */
+  humanTradeMargin: 1,
+};
+
+const PROPOSAL_LIMIT: Record<AiLevel, number> = { easy: 0, medium: 1, hard: 1, ruthless: 1 };
 const LEADER_VP = 8;
 
 // ---------- Bewertung ----------
@@ -89,6 +115,69 @@ export function vertexScore(s: GameState, v: number, p: number, level: AiLevel):
     }
   }
   return score;
+}
+
+/** Würfelpunkte pro Rohstoff, die eine Ecke liefern würde */
+function vertexProduction(s: GameState, v: number): ResourceCount {
+  const prod = emptyResources();
+  for (const h of TOPOLOGY.vertices[v].hexes) {
+    const t = s.board.tiles[h];
+    const r = TERRAIN_RESOURCE[t.terrain];
+    if (r && h !== s.board.pirateHex) prod[r] += pips(t.number);
+  }
+  return prod;
+}
+
+const isWoodBrick = (r: Resource) => r === 'crystal' || r === 'fuel';
+const isRuthless = (s: GameState, p: number) => s.players[p].level === 'ruthless';
+const humansOf = (s: GameState, p: number) => s.players.filter((pl) => pl.kind === 'human' && pl.id !== p);
+
+/** Abzug für Rohstoffe, die mit diesen Erträgen ganz fehlen */
+function missingPenalty(prod: ResourceCount): number {
+  return RESOURCES.reduce(
+    (sum, r) => sum + (prod[r] > 0 ? 0 : isWoodBrick(r) ? SETUP_TUNING.missingWoodBrick : SETUP_TUNING.missingOther), 0);
+}
+
+/** Startplatz-Bewertung: Die zweite Siedlung soll die erste ergänzen (vor allem um Holz und Lehm). */
+function setupScore(s: GameState, v: number, p: number, level: AiLevel): number {
+  const base = vertexScore(s, v, p, level);
+  if (level === 'easy' || !SETUP_TUNING.enabled || !s.buildings.some((b) => b?.owner === p)) return base;
+  const gained = vertexProduction(s, v);
+  const prod = production(s, p);
+  const both = emptyResources();
+  RESOURCES.forEach((r) => (both[r] = prod[r] + gained[r]));
+  return base - missingPenalty(both);
+}
+
+/** Liegt Ecke v höchstens zwei Kanten vom Straßennetz / den Bauten von Spieler q entfernt? */
+function withinReach(s: GameState, v: number, q: number): boolean {
+  const touches = (x: number) =>
+    s.buildings[x]?.owner === q || TOPOLOGY.vertices[x].edges.some((e) => s.routes[e] === q);
+  if (touches(v)) return true;
+  return TOPOLOGY.vertices[v].neighbors.some((n) => touches(n) || TOPOLOGY.vertices[n].neighbors.some(touches));
+}
+
+/** Gottlos: Wie wertvoll wäre Ecke v für den gefährlichsten Menschen, der sie erreichen kann? */
+function denialValue(s: GameState, v: number, p: number, setup: boolean): number {
+  let best = 0;
+  for (const h of humansOf(s, p)) {
+    if (!setup && !withinReach(s, v, h.id)) continue;
+    const threat = 1 + publicVictoryPoints(s, h.id) / 10;
+    best = Math.max(best, vertexScore(s, v, h.id, 'hard') * threat);
+  }
+  return best;
+}
+
+/** Wert eines Bauplatzes im laufenden Spiel (Gottlos: plus Wert des Wegschnappens) */
+function placeScore(s: GameState, v: number, p: number, level: AiLevel): number {
+  const own = vertexScore(s, v, p, level);
+  return isRuthless(s, p) ? own + RUTHLESS_TUNING.deny * denialValue(s, v, p, false) : own;
+}
+
+/** Wert eines Startplatzes (Gottlos: plus Wert des Wegschnappens) */
+function setupPlaceScore(s: GameState, v: number, p: number, level: AiLevel): number {
+  const own = setupScore(s, v, p, level);
+  return isRuthless(s, p) ? own + RUTHLESS_TUNING.denySetup * denialValue(s, v, p, true) : own;
 }
 
 /** Was fehlt für ein Ziel? */
@@ -143,7 +232,7 @@ function planRoute(s: GameState, p: number, level: AiLevel): { edge: number; sco
   let best: { edge: number; score: number } | null = null;
   dist.forEach((info, v) => {
     if (info.d === 0 || info.first < 0 || !distanceOk(s, v)) return;
-    const score = vertexScore(s, v, p, level) / (1 + 0.7 * info.d);
+    const score = placeScore(s, v, p, level) / (1 + 0.7 * info.d);
     if (!best || score > best.score) best = { edge: info.first, score };
   });
   return best;
@@ -171,6 +260,11 @@ function chooseGoal(s: GameState, p: number, level: AiLevel, rng: Rng): Goal | n
   if (left.outpost > 0 && legalOutposts(s, p).length) options.push({ goal: 'outpost', value: level === 'hard' ? HARD_TUNING.outpostValue : 2.1 });
   else if (left.route > 0 && left.outpost > 0 && planRoute(s, p, level)) options.push({ goal: 'route', value: 1.5 });
   if (s.deck.length) options.push({ goal: 'devCard', value: level === 'hard' ? HARD_TUNING.devValue : 0.8 });
+  // Gottlos: Einem Menschen die „Längste Straße“ streitig machen
+  if (isRuthless(s, p) && left.route > 0 && !options.some((o) => o.goal === 'route')) {
+    const holder = s.longestRoute;
+    if (holder !== null && s.players[holder].kind === 'human' && planRoute(s, p, level)) options.push({ goal: 'route', value: 1.9 });
+  }
   if (!options.length) return null;
   const score = (o: { goal: Goal; value: number }) =>
     o.value / (1 + totalCards(missingFor(res, COSTS[o.goal])) * 0.6);
@@ -211,6 +305,11 @@ function wouldAcceptTrade(
   if (!canAfford(s.players[p].resources, gives)) return false;
   const gain = tradeGain(s, p, gets, gives, level, rng);
   if (level === 'easy') return gain >= 0 && rng() < 0.7;
+  // Gottlos: Menschen bekommen nur Tausche, die der KI klar mehr bringen – und kurz vor dem Sieg gar keine
+  if (isRuthless(s, p) && s.players[partner].kind === 'human') {
+    if (publicVictoryPoints(s, partner) >= RUTHLESS_TUNING.noTradeVp) return false;
+    return gain > HARD_TUNING.tradeThreshold + RUTHLESS_TUNING.humanTradeMargin;
+  }
   const leader = level === 'hard' ? HARD_TUNING.leaderVp : LEADER_VP;
   if (publicVictoryPoints(s, partner) >= leader) return false; // dem Führenden wird nicht geholfen
   return gain > (level === 'hard' ? HARD_TUNING.tradeThreshold : 0.25);
@@ -240,6 +339,8 @@ function chooseDiscard(s: GameState, p: number, need: number, level: AiLevel, rn
 function choosePirateHex(s: GameState, p: number, level: AiLevel, rng: Rng): number {
   const hexes = legalPirateHexes(s);
   const leaderVp = Math.max(...s.players.map((pl) => (pl.id === p ? 0 : publicVictoryPoints(s, pl.id))));
+  const ruthless = isRuthless(s, p);
+  const humanLeaderVp = Math.max(0, ...humansOf(s, p).map((h) => publicVictoryPoints(s, h.id)));
   return bestOf(hexes, (h) => {
     const tile = s.board.tiles[h];
     const pp = pips(tile.number);
@@ -249,7 +350,13 @@ function choosePirateHex(s: GameState, p: number, level: AiLevel, rng: Rng): num
       if (!b) continue;
       const weight = b.type === 'station' ? 2 : 1;
       if (b.owner === p) score -= 4 * weight * Math.max(1, pp);
-      else {
+      else if (ruthless) {
+        // Gottlos: nur Menschen treffen, den führenden Menschen am liebsten
+        if (s.players[b.owner].kind !== 'human') continue;
+        const vp = publicVictoryPoints(s, b.owner);
+        score += weight * Math.max(1, pp) * (1 + vp / 3 + (vp === humanLeaderVp ? 0.5 : 0)) +
+          (totalCards(s.players[b.owner].resources) > 0 ? 1 : 0);
+      } else {
         const vp = publicVictoryPoints(s, b.owner);
         let w = weight * pp;
         if (level === 'hard') w *= 1 + vp / 4 + (vp === leaderVp ? 0.5 : 0);
@@ -261,8 +368,10 @@ function choosePirateHex(s: GameState, p: number, level: AiLevel, rng: Rng): num
 }
 
 function chooseVictim(s: GameState, victims: number[], level: AiLevel, rng: Rng): number {
+  const ruthless = isRuthless(s, actor(s));
   return bestOf(victims, (v) => {
     const cards = totalCards(s.players[v].resources);
+    if (ruthless) return s.players[v].kind === 'human' ? 100 + publicVictoryPoints(s, v) * 2 + cards : cards * 0.1;
     return level === 'easy' ? cards : publicVictoryPoints(s, v) * 1.5 + cards;
   }, rng, level === 'easy' ? 3 : 0.01)!;
 }
@@ -277,7 +386,7 @@ function buildAction(s: GameState, p: number, kind: BuildKind, level: AiLevel, r
   const noise = level === 'easy' ? 4 : 0.01;
   if (kind === 'route') return { type: 'build', kind, edge: bestRouteEdge(s, p, level, rng) };
   if (kind === 'outpost') {
-    const v = bestOf(legalOutposts(s, p), (x) => vertexScore(s, x, p, level), rng, noise)!;
+    const v = bestOf(legalOutposts(s, p), (x) => placeScore(s, x, p, level), rng, noise)!;
     return { type: 'build', kind, vertex: v };
   }
   const v = bestOf(legalStations(s, p), (x) => vertexScore(s, x, p, 'easy'), rng, noise)!;
@@ -312,6 +421,7 @@ function playerTradeFor(s: GameState, p: number, goal: Goal, level: AiLevel): Ac
   const give = surplus.reduce((a, b) => (res[a] - (cost[a] ?? 0) >= res[b] - (cost[b] ?? 0) ? a : b));
   const to = s.players
     .filter((pl) => pl.id !== p && (level === 'easy' || publicVictoryPoints(s, pl.id) < LEADER_VP))
+    .filter((pl) => !isRuthless(s, p) || pl.kind !== 'human') // Gottlos: Menschen bekommt nichts angeboten
     .map((pl) => pl.id);
   if (!to.length) return null;
   return { type: 'proposeTrade', give: { [give]: 1 }, get: { [want]: 1 }, to };
@@ -327,6 +437,14 @@ function chooseDevPlay(s: GameState, p: number, goal: Goal | null, level: AiLeve
     const fleetGain = s.largestFleet !== p && me.knightsPlayed + 1 >= 3 &&
       (s.largestFleet === null || me.knightsPlayed + 1 > s.players[s.largestFleet].knightsPlayed);
     if (onMyHex || (level === 'hard' && fleetGain)) return { type: 'playKnight' };
+    // Gottlos: Räuber zu einem Menschen bringen, der gefährlich wird und gerade verschont ist
+    if (isRuthless(s, p)) {
+      const spared = !TOPOLOGY.hexes[s.board.pirateHex].vertices.some((v) => {
+        const b = s.buildings[v];
+        return b && s.players[b.owner].kind === 'human';
+      });
+      if (spared && humansOf(s, p).some((h) => publicVictoryPoints(s, h.id) >= 6)) return { type: 'playKnight' };
+    }
   }
   if (beforeRoll) return null;
   if (canPlayDev(s, 'plenty')) {
@@ -340,7 +458,9 @@ function chooseDevPlay(s: GameState, p: number, goal: Goal | null, level: AiLeve
   }
   if (canPlayDev(s, 'monopoly')) {
     const r = RESOURCES.reduce((x, y) => {
-      const cnt = (q: Resource) => s.players.reduce((sum, pl) => sum + (pl.id === p ? 0 : pl.resources[q]), 0);
+      // Gottlos: Karten von Menschen zählen mehr
+      const weight = (pl: GameState['players'][number]) => (isRuthless(s, p) && pl.kind === 'human' ? 1.5 : 1);
+      const cnt = (q: Resource) => s.players.reduce((sum, pl) => sum + (pl.id === p ? 0 : pl.resources[q] * weight(pl)), 0);
       return cnt(x) >= cnt(y) ? x : y;
     });
     const total = s.players.reduce((sum, pl) => sum + (pl.id === p ? 0 : pl.resources[r]), 0);
@@ -355,7 +475,8 @@ function chooseDevPlay(s: GameState, p: number, goal: Goal | null, level: AiLeve
 
 export function aiAction(s: GameState, memos: AiMemo, rng: Rng = Math.random): Action {
   const p = actor(s);
-  const level = s.players[p].level;
+  // Gottlos spielt grundsätzlich wie „Schwer“; die Unterschiede stecken in den Teilentscheidungen (isRuthless)
+  const level: AiLevel = s.players[p].level === 'ruthless' ? 'hard' : s.players[p].level;
   let memo = memos.byPlayer[p];
   if (!memo || memo.turn !== s.turn) memo = memos.byPlayer[p] = { turn: s.turn, proposals: 0, bankTrades: 0, actions: 0 };
   memo.actions++;
@@ -363,7 +484,7 @@ export function aiAction(s: GameState, memos: AiMemo, rng: Rng = Math.random): A
   const ph = s.phase;
   if (ph.kind === 'setup') {
     if (ph.awaiting === 'outpost') {
-      const v = bestOf(legalSetupOutposts(s), (x) => vertexScore(s, x, p, level), rng, level === 'easy' ? 5 : 0.01)!;
+      const v = bestOf(legalSetupOutposts(s), (x) => setupPlaceScore(s, x, p, level), rng, level === 'easy' ? 5 : 0.01)!;
       return { type: 'placeSetupOutpost', vertex: v };
     }
     // Straße Richtung bester nächster Ecke
@@ -372,7 +493,7 @@ export function aiAction(s: GameState, memos: AiMemo, rng: Rng = Math.random): A
       const ed = TOPOLOGY.edges[eid];
       const far = ed.a === ph.lastVertex ? ed.b : ed.a;
       const cands = TOPOLOGY.vertices[far].neighbors.filter((n) => n !== ph.lastVertex && distanceOk(s, n));
-      return Math.max(0, ...cands.map((n) => vertexScore(s, n, p, level)));
+      return Math.max(0, ...cands.map((n) => placeScore(s, n, p, level)));
     }, rng, level === 'easy' ? 5 : 0.01)!;
     return { type: 'placeSetupRoute', edge: e };
   }
