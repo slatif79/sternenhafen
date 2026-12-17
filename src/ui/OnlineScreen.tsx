@@ -3,6 +3,7 @@ import { PLAYER_COLORS, type AiLevel } from '../engine/game';
 import { CODE_LENGTH, isRoomCode, type RoomInfo } from '../online/protocol';
 import { createRoomOnServer, hasToken, saveName, savedName, useRoom, type ConnStatus } from '../online/useRoom';
 import { GameScreen } from './GameScreen';
+import { PauseOverlay } from './PauseOverlay';
 import { AI_LEVELS, LEVEL_LABEL } from './SetupScreen';
 
 /** Raumcode aus der Adresse lesen (…#raum=ABCDE) */
@@ -12,7 +13,7 @@ export function codeFromHash(): string | null {
   return code && isRoomCode(code) ? code : null;
 }
 
-const setHash = (code: string | null) =>
+export const setHash = (code: string | null) =>
   history.replaceState(null, '', code ? `#raum=${code}` : window.location.pathname + window.location.search);
 
 const shareLink = (code: string) => `${window.location.origin}${window.location.pathname}#raum=${code}`;
@@ -134,7 +135,7 @@ function Room({ code, name, onLeave }: { code: string; name: string; onLeave: ()
   if (status === 'gone') {
     return (
       <Notice title="Raum nicht gefunden" onLeave={onLeave}>
-        Den Raum {code} gibt es nicht (mehr). Räume werden nach 7 Tagen ohne Aktivität gelöscht.
+        Den Raum {code} gibt es nicht (mehr). Räume werden nach 7 Tagen ohne Aktivität gelöscht, pausierte Spiele nach 30 Tagen.
       </Notice>
     );
   }
@@ -147,7 +148,10 @@ function Room({ code, name, onLeave }: { code: string; name: string; onLeave: ()
   }
 
   if (game) {
+    const ended = game.phase.kind === 'ended';
+    const othersHere = room.seats.some((s, i) => i !== seat && s.kind === 'human' && s.connected);
     return (
+      <>
       <GameScreen
         game={game}
         seat={seat}
@@ -155,11 +159,32 @@ function Room({ code, name, onLeave }: { code: string; name: string; onLeave: ()
         offlineSeats={room.seats.flatMap((s, i) => (s.kind === 'human' && !s.connected ? [i] : []))}
         send={(a) => (conn.act(a), null)}
         serverError={error}
-        status={<span className={`conn-dot ${status}`} title={STATUS_LABEL[status]} aria-label={STATUS_LABEL[status]} />}
+        status={
+          <>
+            <span className={`conn-dot ${status}`} title={STATUS_LABEL[status]} aria-label={STATUS_LABEL[status]} />
+            {room.pausesAllowed && !ended && (
+              <button className="icon-btn" onClick={() => conn.send({ t: 'pause' })} title="Spiel für alle pausieren" aria-label="Spiel pausieren">⏸</button>
+            )}
+          </>
+        }
         onQuit={(force) => {
-          if (force || window.confirm('Raum verlassen? Über den Link kannst du wieder einsteigen. Solange du weg bist, spielt nach einer Minute die KI für dich.')) onLeave();
+          const away = othersHere
+            ? 'Solange du weg bist, spielt nach einer Minute die KI für dich.'
+            : 'Das Spiel pausiert, bis jemand zurückkommt.';
+          if (force || window.confirm(`Raum verlassen? Über die Startseite oder den Link kannst du wieder einsteigen. ${away}`)) onLeave();
         }}
       />
+      {!ended && (
+        <PauseOverlay
+          room={room}
+          seat={seat}
+          connected={status === 'open'}
+          onPause={() => conn.send({ t: 'pause' })}
+          onResume={(without) => conn.send({ t: 'resume', without })}
+          onLeave={onLeave}
+        />
+      )}
+      </>
     );
   }
   return <Lobby room={room} seat={seat} conn={conn} onLeave={onLeave} />;
@@ -191,11 +216,15 @@ function Lobby({ room, seat, conn, onLeave }: { room: RoomInfo; seat: number; co
     return () => clearTimeout(t);
   }, [copied]);
 
-  const config = (count: number, i?: number, patch?: { kind: 'open' | 'ai'; level: AiLevel }, randomNumbers = room.randomNumbers) =>
+  const config = (
+    count: number, i?: number, patch?: { kind: 'open' | 'ai'; level: AiLevel },
+    { randomNumbers = room.randomNumbers, pausesAllowed = room.pausesAllowed } = {},
+  ) =>
     conn.send({
       t: 'config',
       count,
       randomNumbers,
+      pausesAllowed,
       seats: room.seats.map((s, j) =>
         j === i && patch ? patch : { kind: s.kind === 'ai' ? 'ai' : 'open', level: s.level },
       ),
@@ -283,15 +312,28 @@ function Lobby({ room, seat, conn, onLeave }: { room: RoomInfo; seat: number; co
           <>
         <h2>Zahlen auf den Feldern</h2>
         <div className="segmented">
-          <button className={!room.randomNumbers ? 'active' : ''} onClick={() => config(room.count, undefined, undefined, false)}>Ausgewogen</button>
-          <button className={room.randomNumbers ? 'active' : ''} onClick={() => config(room.count, undefined, undefined, true)}>Ganz zufällig</button>
+          <button className={!room.randomNumbers ? 'active' : ''} onClick={() => config(room.count, undefined, undefined, { randomNumbers: false })}>Ausgewogen</button>
+          <button className={room.randomNumbers ? 'active' : ''} onClick={() => config(room.count, undefined, undefined, { randomNumbers: true })}>Ganz zufällig</button>
         </div>
         <p className="muted small">
           {room.randomNumbers ? 'Alles ist möglich – z. B. zwei 8er nebeneinander.' : 'Die roten 6er und 8er liegen nie nebeneinander.'}
         </p>
+        <h2>Pausen</h2>
+        <div className="segmented">
+          <button className={room.pausesAllowed ? 'active' : ''} onClick={() => config(room.count, undefined, undefined, { pausesAllowed: true })}>Erlaubt</button>
+          <button className={!room.pausesAllowed ? 'active' : ''} onClick={() => config(room.count, undefined, undefined, { pausesAllowed: false })}>Nicht erlaubt</button>
+        </div>
+        <p className="muted small">
+          {room.pausesAllowed
+            ? 'Jeder kann das Spiel mit ⏸ für alle anhalten.'
+            : 'Wer länger als eine Minute weg ist, wird von der KI vertreten.'}
+        </p>
           </>
         ) : (
+          <>
           <p className="muted small">Zahlen auf den Feldern: {room.randomNumbers ? 'ganz zufällig' : 'ausgewogen (6 und 8 nie nebeneinander)'}</p>
+          <p className="muted small">Pausen: {room.pausesAllowed ? 'erlaubt' : 'nicht erlaubt'}</p>
+          </>
         )}
 
         {conn.error && <p className="error small">{conn.error.message}</p>}

@@ -24,13 +24,27 @@ export interface RoomInfo {
   started: boolean;
   /** Zahlenchips ganz zufällig verteilen */
   randomNumbers: boolean;
+  /** Dürfen Spieler das Spiel pausieren? */
+  pausesAllowed: boolean;
+  /** Läuft gerade eine Pause? */
+  pause: PauseInfo | null;
+}
+
+export interface PauseInfo {
+  /** Platz des Spielers, der pausiert hat; null = automatisch, weil alle Menschen weg waren */
+  by: number | null;
+  /** Countdown läuft: Millisekunden bis zum Weiterspielen (sonst null) */
+  resumeIn: number | null;
 }
 
 export type ClientMsg =
   | { t: 'join'; name: string; token?: string }
-  | { t: 'config'; count: number; seats: { kind: 'open' | 'ai'; level: AiLevel }[]; randomNumbers?: boolean }
+  | { t: 'config'; count: number; seats: { kind: 'open' | 'ai'; level: AiLevel }[]; randomNumbers?: boolean; pausesAllowed?: boolean }
   | { t: 'start' }
   | { t: 'action'; action: Action }
+  | { t: 'pause' }
+  /** `without`: nicht auf fehlende Menschen warten, die KI übernimmt sie */
+  | { t: 'resume'; without?: boolean }
   | { t: 'ping' };
 
 export type ServerMsg =
@@ -48,3 +62,9 @@ export const isRoomCode = (c: string) => new RegExp(`^[${CODE_ALPHABET}]{${CODE_
 export const AWAY_TAKEOVER_MS = 60_000;
 /** Räume ohne Aktivität werden nach dieser Zeit gelöscht */
 export const ROOM_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+/** Pausierte Spiele bleiben länger gespeichert */
+export const PAUSED_TTL_MS = 30 * 24 * 60 * 60 * 1000;
+/** Countdown vor dem Weiterspielen */
+export const RESUME_COUNTDOWN_MS = 3_000;
+/** Nach einer kürzeren automatischen Pause (Verbindungsaussetzer) geht es ohne Countdown weiter */
+export const SHORT_BREAK_MS = 10_000;

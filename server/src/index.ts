@@ -7,9 +7,8 @@ import {
   CODE_ALPHABET, CODE_LENGTH, isRoomCode, type ClientMsg, type ServerMsg,
 } from '../../src/online/protocol';
 import {
-  act, configure, connected, createRoom, disconnected, expired, join, nextWake, RoomError, roomInfo, start, tick,
-  type RoomData,
-  upgradeRoom,
+  act, configure, connected, createRoom, disconnected, expired, join, nextWake, pause, resume, RoomError, roomInfo, start, tick,
+  upgradeRoom, type RoomData,
 } from '../../src/online/room';
 
 interface Env {
@@ -100,6 +99,8 @@ export class GameRoom extends DurableObject<Env> {
       return Response.json({
         exists: true,
         started: r.game !== null,
+        ended: r.game?.phase.kind === 'ended',
+        paused: !!r.pause,
         free: r.seats.filter((s, i) => i < r.count && s.kind === 'open').length,
       });
     }
@@ -139,10 +140,17 @@ export class GameRoom extends DurableObject<Env> {
           break;
         }
         case 'config':
-          configure(room, this.seatOf(att), msg.count, Array.isArray(msg.seats) ? msg.seats : [], msg.randomNumbers);
+          configure(room, this.seatOf(att), msg.count, Array.isArray(msg.seats) ? msg.seats : [], msg);
           break;
         case 'start':
           start(room, this.seatOf(att), now);
+          break;
+        case 'pause':
+          pause(room, this.seatOf(att), now);
+          break;
+        case 'resume':
+          this.seatOf(att);
+          resume(room, msg.without === true, now);
           break;
         case 'action':
           act(room, this.seatOf(att), msg.action, now);
@@ -231,7 +239,7 @@ export class GameRoom extends DurableObject<Env> {
     if (!room) return;
     const sockets = this.openSockets();
     const online = new Set(sockets.map((w) => (w.deserializeAttachment() as Attachment).seat));
-    const info = roomInfo(room, (seat) => online.has(seat));
+    const info = roomInfo(room, (seat) => online.has(seat), Date.now());
     for (const ws of sockets) {
       const { seat } = ws.deserializeAttachment() as Attachment;
       if (seat === null) continue;

@@ -1,4 +1,5 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
+import { findOpenGames, type OpenGame } from '../online/useRoom';
 import { RulesDialog } from './Rules';
 import { COLOR_NAMES, PLAYER_COLORS, type AiLevel, type CreateOptions, type PlayerConfig, type PlayerKind } from '../engine/game';
 
@@ -17,7 +18,20 @@ interface Seat {
 
 const INITIAL: Seat[] = DEFAULT_NAMES.map((name, i) => ({ name, kind: i === 0 ? 'human' : 'ai', level: 'medium' }));
 
-export function SetupScreen({ onStart, onOnline }: { onStart: (players: PlayerConfig[], opts: CreateOptions) => void; onOnline: () => void }) {
+export function SetupScreen({ onStart, onOnline, onContinue }: {
+  onStart: (players: PlayerConfig[], opts: CreateOptions) => void;
+  onOnline: () => void;
+  /** Laufendes Online-Spiel wieder öffnen */
+  onContinue: (code: string) => void;
+}) {
+  const [openGames, setOpenGames] = useState<OpenGame[]>([]);
+  useEffect(() => {
+    let current = true;
+    findOpenGames().then((g) => current && setOpenGames(g));
+    return () => {
+      current = false;
+    };
+  }, []);
   const [count, setCount] = useState(4);
   const [seats, setSeats] = useState<Seat[]>(INITIAL);
   const [showRules, setShowRules] = useState(false);
@@ -42,6 +56,18 @@ export function SetupScreen({ onStart, onOnline }: { onStart: (players: PlayerCo
       <div className="setup-card">
         <h1>✦ Siedler der Insel</h1>
         <p className="muted">Baue Straßen, Siedlungen und Städte. Wer zuerst 10 Siegpunkte hat, gewinnt.</p>
+
+        {openGames.length > 0 && (
+          <>
+            <h2>Laufendes Spiel fortsetzen</h2>
+            {openGames.map((g) => (
+              <button key={g.code} className="wide open-game" onClick={() => onContinue(g.code)}>
+                <span>{g.paused ? '⏸' : '▶'} {g.partners.length ? `Mit ${g.partners.join(', ')}` : 'Gegen Computer'}</span>
+                <span className="muted small">Raum {g.code}</span>
+              </button>
+            ))}
+          </>
+        )}
 
         <h2>Anzahl Spieler</h2>
         <div className="segmented">

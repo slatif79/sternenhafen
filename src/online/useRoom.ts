@@ -12,6 +12,55 @@ export const hasToken = (code: string) => localStorage.getItem(tokenKey(code)) !
 export const savedName = () => localStorage.getItem(NAME_KEY) ?? '';
 export const saveName = (n: string) => localStorage.setItem(NAME_KEY, n);
 
+const PARTNERS_KEY = 'sternenhafen.mitspieler';
+const savedPartners = (): Record<string, string[]> => {
+  try {
+    return JSON.parse(localStorage.getItem(PARTNERS_KEY) ?? '{}') ?? {};
+  } catch {
+    return {};
+  }
+};
+
+/** Mitspieler eines laufenden Spiels merken, damit die Startseite es wiedererkennbar anbieten kann */
+function rememberPartners(room: RoomInfo, seat: number) {
+  const names = room.seats.flatMap((s, i) => (i < room.count && i !== seat && s.kind === 'human' ? [s.name] : []));
+  localStorage.setItem(PARTNERS_KEY, JSON.stringify({ ...savedPartners(), [room.code]: names }));
+}
+
+export interface OpenGame {
+  code: string;
+  /** Menschliche Mitspieler */
+  partners: string[];
+  paused: boolean;
+}
+
+/** Laufende Online-Spiele, an denen dieses Gerät teilnimmt; abgelaufene Räume werden dabei vergessen */
+export async function findOpenGames(): Promise<OpenGame[]> {
+  const prefix = tokenKey('');
+  const codes = Object.keys(localStorage).filter((k) => k.startsWith(prefix)).map((k) => k.slice(prefix.length));
+  const partners = savedPartners();
+  const gone: string[] = [];
+  const found = await Promise.all(codes.map(async (code): Promise<OpenGame | null> => {
+    try {
+      const res = await fetch(`${SERVER_URL}/api/rooms/${code}`);
+      if (res.status === 404) {
+        localStorage.removeItem(tokenKey(code));
+        gone.push(code);
+        return null;
+      }
+      const info = await res.json();
+      return res.ok && info.started && !info.ended ? { code, partners: partners[code] ?? [], paused: !!info.paused } : null;
+    } catch {
+      return null; // Server nicht erreichbar → nichts anbieten
+    }
+  }));
+  if (gone.length) {
+    const rest = Object.entries(savedPartners()).filter(([code]) => !gone.includes(code));
+    localStorage.setItem(PARTNERS_KEY, JSON.stringify(Object.fromEntries(rest)));
+  }
+  return found.filter((g) => g !== null);
+}
+
 /** Neuen Raum beim Server anlegen; liefert den Raumcode */
 export async function createRoomOnServer(): Promise<string> {
   const res = await fetch(`${SERVER_URL}/api/rooms`, { method: 'POST' });
@@ -92,6 +141,12 @@ export function useRoom(code: string, name: string): RoomConnection {
       wsRef.current?.close();
     };
   }, [code, name]);
+
+  const started = !!room?.started;
+  useEffect(() => {
+    if (started && room && seat !== null) rememberPartners(room, seat);
+    // Die Mitspieler stehen nach dem Start fest
+  }, [started, seat]);
 
   const send = useCallback((msg: ClientMsg) => {
     const ws = wsRef.current;

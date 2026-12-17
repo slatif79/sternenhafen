@@ -4,7 +4,9 @@ import { newMemo, type AiMemo } from '../engine/ai';
 import { actor, applyAction, COLOR_NAMES, createGame, GameError, type Action, type AiLevel, type GameState } from '../engine/game';
 import { aiDelay, aiStep, newPace, type AiPace } from '../engine/pacing';
 import { randomSeed } from '../engine/rng';
-import { AWAY_TAKEOVER_MS, ROOM_TTL_MS, type RoomInfo, type SeatKind } from './protocol';
+import {
+  AWAY_TAKEOVER_MS, PAUSED_TTL_MS, RESUME_COUNTDOWN_MS, ROOM_TTL_MS, SHORT_BREAK_MS, type RoomInfo, type SeatKind,
+} from './protocol';
 
 export interface Seat {
   kind: SeatKind;
@@ -30,6 +32,10 @@ export interface RoomData {
   lastActivity: number;
   /** Zahlenchips ganz zufällig verteilen */
   randomNumbers?: boolean;
+  /** Spieler dürfen pausieren (nicht gesetzt = ja) */
+  pausesAllowed?: boolean;
+  /** Laufende Pause: `by` = Platz (null = automatisch), `resumeAt` = Ende des Countdowns */
+  pause?: { by: number | null; since: number; resumeAt: number | null } | null;
 }
 
 export class RoomError extends Error {}
@@ -100,14 +106,15 @@ export function configure(
   by: number,
   count: number,
   seats: { kind: 'open' | 'ai'; level: AiLevel }[],
-  randomNumbers?: unknown,
+  opts: { randomNumbers?: unknown; pausesAllowed?: unknown } = {},
 ) {
   if (by !== d.host) throw new RoomError('Nur der Gastgeber kann den Raum einstellen.');
   if (d.game) throw new RoomError('Das Spiel läuft schon.');
   if (!Number.isInteger(count) || count < 2 || count > MAX_SEATS) throw new RoomError('2 bis 4 Plätze.');
   if (d.seats.some((s, i) => i >= count && s.kind === 'human')) throw new RoomError('Auf diesen Plätzen sitzen schon Spieler.');
   d.count = count;
-  if (typeof randomNumbers === 'boolean') d.randomNumbers = randomNumbers;
+  if (typeof opts.randomNumbers === 'boolean') d.randomNumbers = opts.randomNumbers;
+  if (typeof opts.pausesAllowed === 'boolean') d.pausesAllowed = opts.pausesAllowed;
   seats.slice(0, MAX_SEATS).forEach((cfg, i) => {
     const s = d.seats[i];
     if (s.kind === 'human') return;
@@ -141,6 +148,7 @@ export function act(d: RoomData, seat: number, action: Action, now: number) {
   const g = d.game;
   if (!g) throw new RoomError('Das Spiel hat noch nicht begonnen.');
   if (g.phase.kind === 'ended') throw new RoomError('Das Spiel ist vorbei.');
+  if (d.pause) throw new RoomError('Das Spiel ist pausiert.');
   if (actor(g) !== seat || aiControls(d, seat)) throw new RoomError('Du bist gerade nicht dran.');
   if ('player' in action && action.player !== seat) throw new RoomError('Das darfst du nicht.');
   try {
@@ -156,7 +164,61 @@ export function act(d: RoomData, seat: number, action: Action, now: number) {
 /** Nächste KI-Aktion einplanen, wenn die KI dran ist */
 export function schedule(d: RoomData, now: number) {
   const g = d.game;
-  d.aiDueAt = g && g.phase.kind !== 'ended' && aiControls(d, actor(g)) ? now + aiDelay(g, d.pace) : null;
+  d.aiDueAt = g && !d.pause && g.phase.kind !== 'ended' && aiControls(d, actor(g)) ? now + aiDelay(g, d.pace) : null;
+}
+
+// ---------- Pause ----------
+
+const running = (d: RoomData) => d.game !== null && d.game.phase.kind !== 'ended';
+const pausesAllowed = (d: RoomData) => d.pausesAllowed !== false;
+
+/** Menschen, auf die gewartet wird: nicht verbunden und nicht schon von der KI vertreten */
+export const missingSeats = (d: RoomData) =>
+  Object.keys(d.away).map(Number).filter((s) => !d.takeover.includes(s));
+
+const allHumansAway = (d: RoomData) =>
+  d.seats.every((s, i) => i >= d.count || s.kind !== 'human' || d.away[i] !== undefined);
+
+/** Ein Mensch pausiert das Spiel für alle (bricht auch einen laufenden Countdown ab) */
+export function pause(d: RoomData, by: number, now: number) {
+  if (!running(d)) throw new RoomError('Gerade läuft kein Spiel.');
+  if (!pausesAllowed(d)) throw new RoomError('In diesem Raum sind Pausen nicht erlaubt.');
+  if (d.pause && d.pause.resumeAt === null) return;
+  d.pause = { by, since: now, resumeAt: null };
+  schedule(d, now);
+}
+
+/** Weiterspielen; mit `without` übernimmt die KI die Fehlenden, bis sie zurück sind */
+export function resume(d: RoomData, without: boolean, now: number) {
+  if (!d.pause || d.pause.resumeAt !== null) return;
+  const missing = missingSeats(d);
+  if (missing.length && !without) throw new RoomError('Es sind noch nicht alle zurück.');
+  d.takeover.push(...missing);
+  d.pause.resumeAt = now + RESUME_COUNTDOWN_MS;
+}
+
+/** Sind alle Menschen weg, pausiert das Spiel von selbst – sonst spielte die KI allein zu Ende */
+function autoPause(d: RoomData, now: number): boolean {
+  if (!running(d) || d.pause || !allHumansAway(d)) return false;
+  d.pause = { by: null, since: now, resumeAt: null };
+  schedule(d, now);
+  return true;
+}
+
+function endPause(d: RoomData, now: number) {
+  d.pause = null;
+  // Für noch Fehlende beginnt die Wartezeit bis zur Übernahme neu
+  for (const s of missingSeats(d)) d.away[s] = now;
+  schedule(d, now);
+}
+
+/** Automatische Pausen enden von selbst: wenn alle zurück sind bzw. (Pausen nicht erlaubt) mit dem Ersten */
+function autoResume(d: RoomData, now: number) {
+  const p = d.pause;
+  if (!p || p.by !== null || p.resumeAt !== null) return;
+  if (pausesAllowed(d) && missingSeats(d).length) return;
+  if (now - p.since < SHORT_BREAK_MS) endPause(d, now);
+  else p.resumeAt = now + RESUME_COUNTDOWN_MS;
 }
 
 export function connected(d: RoomData, seat: number, now: number) {
@@ -165,12 +227,16 @@ export function connected(d: RoomData, seat: number, now: number) {
     d.takeover = d.takeover.filter((s) => s !== seat);
     schedule(d, now);
   }
+  autoResume(d, now);
 }
 
 export function disconnected(d: RoomData, seat: number, now: number) {
   if (d.seats[seat]?.kind !== 'human') return;
   if (d.game) {
     d.away[seat] = now;
+    // Geht jemand während des Countdowns, wird wieder gewartet
+    if (d.pause && (pausesAllowed(d) || allHumansAway(d))) d.pause.resumeAt = null;
+    autoPause(d, now);
     return;
   }
   // In der Lobby wird der Platz frei; ging der Gastgeber, wird der nächste Mensch Gastgeber
@@ -186,7 +252,12 @@ export function disconnected(d: RoomData, seat: number, now: number) {
  * Liefert true, wenn sich etwas geändert hat.
  */
 export function tick(d: RoomData, now: number, memo: AiMemo): boolean {
-  let changed = false;
+  let changed = autoPause(d, now); // auch für Räume aus älteren Versionen
+  if (d.pause) {
+    if (d.pause.resumeAt === null || d.pause.resumeAt > now) return changed;
+    endPause(d, now);
+    changed = true;
+  }
   if (d.game && d.game.phase.kind !== 'ended') {
     for (const [seatStr, since] of Object.entries(d.away)) {
       const seat = Number(seatStr);
@@ -206,9 +277,15 @@ export function tick(d: RoomData, now: number, memo: AiMemo): boolean {
   return changed;
 }
 
+const expiresAt = (d: RoomData) => d.lastActivity + (d.pause ? PAUSED_TTL_MS : ROOM_TTL_MS);
+
 /** Wann der Raum wieder geweckt werden muss */
 export function nextWake(d: RoomData): number {
-  const times = [d.lastActivity + ROOM_TTL_MS];
+  const times = [expiresAt(d)];
+  if (d.pause) {
+    if (d.pause.resumeAt !== null) times.push(d.pause.resumeAt);
+    return Math.min(...times);
+  }
   if (d.aiDueAt !== null) times.push(d.aiDueAt);
   if (d.game && d.game.phase.kind !== 'ended') {
     for (const [seat, since] of Object.entries(d.away)) {
@@ -218,15 +295,19 @@ export function nextWake(d: RoomData): number {
   return Math.min(...times);
 }
 
-export const expired = (d: RoomData, now: number) => now >= d.lastActivity + ROOM_TTL_MS;
+export const expired = (d: RoomData, now: number) => now >= expiresAt(d);
 
-export function roomInfo(d: RoomData, isConnected: (seat: number) => boolean): RoomInfo {
+export function roomInfo(d: RoomData, isConnected: (seat: number) => boolean, now: number): RoomInfo {
   return {
     code: d.code,
     host: d.host,
     count: d.count,
     started: d.game !== null,
     randomNumbers: !!d.randomNumbers,
+    pausesAllowed: pausesAllowed(d),
+    pause: d.pause
+      ? { by: d.pause.by, resumeIn: d.pause.resumeAt === null ? null : Math.max(0, d.pause.resumeAt - now) }
+      : null,
     seats: d.seats.map((s, i) => ({
       kind: s.kind,
       name: s.name,

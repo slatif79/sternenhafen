@@ -3,9 +3,10 @@ import { aiAction, newMemo } from '../engine/ai';
 import { actor, applyAction, createGame, legalSetupOutposts, type GameState } from '../engine/game';
 import { createRng } from '../engine/rng';
 import { viewFor } from '../engine/view';
-import { AWAY_TAKEOVER_MS } from './protocol';
+import { AWAY_TAKEOVER_MS, PAUSED_TTL_MS, RESUME_COUNTDOWN_MS, ROOM_TTL_MS } from './protocol';
 import {
-  act, aiControls, configure, connected, createRoom, disconnected, join, nextWake, RoomError, start, tick, upgradeRoom,
+  act, aiControls, configure, connected, createRoom, disconnected, expired, join, missingSeats, nextWake, pause, resume, RoomError, start,
+  tick, upgradeRoom,
   type RoomData,
 } from './room';
 
@@ -52,7 +53,8 @@ describe('Online-Raum', () => {
   it('KI spielt ihre Plätze, abwesende Menschen übernimmt sie nach 60 s', () => {
     const d = createRoom('ABCDE', 0);
     join(d, 'Anna', undefined, tok);
-    configure(d, 0, 2, [{ kind: 'open', level: 'medium' }, { kind: 'ai', level: 'easy' }]);
+    join(d, 'Ben', undefined, tok);
+    configure(d, 0, 2, []);
     start(d, 0, 0);
     const memo = newMemo();
     // Anna geht – nach 60 s spielt die KI für sie, das Spiel läuft weiter
@@ -60,8 +62,11 @@ describe('Online-Raum', () => {
     expect(nextWake(d)).toBeLessThanOrEqual(AWAY_TAKEOVER_MS);
     let now = 0;
     for (let i = 0; i < 5000 && d.game!.phase.kind !== 'ended'; i++) {
-      now = Math.max(now + 1, nextWake(d));
-      tick(d, now, memo);
+      if (aiControls(d, 0) && actor(d.game!) === 1) act(d, 1, aiAction(d.game!, memo, createRng(i)), ++now);
+      else {
+        now = Math.max(now + 1, nextWake(d));
+        tick(d, now, memo);
+      }
     }
     expect(aiControls(d, 0)).toBe(true);
     expect(d.game!.phase.kind).toBe('ended');
@@ -131,5 +136,122 @@ describe('Online-Raum', () => {
     const up = upgradeRoom(d as RoomData);
     const ph = up.game!.phase;
     expect(ph.kind === 'main' && ph.pending.kind === 'trade' && ph.pending.responses).toEqual([null, 'open', { type: 'decline' }]);
+  });
+});
+
+describe('Pause', () => {
+  /** Zwei Menschen und eine KI, Spiel läuft */
+  const room = (pausesAllowed = true) => {
+    const d = createRoom('ABCDE', 0);
+    join(d, 'Anna', undefined, tok);
+    join(d, 'Ben', undefined, tok);
+    configure(d, 0, 3, [{ kind: 'open', level: 'medium' }, { kind: 'open', level: 'medium' }, { kind: 'ai', level: 'easy' }], { pausesAllowed });
+    start(d, 0, 0);
+    return d;
+  };
+  const HOUR = 3_600_000;
+
+  it('hält alles an: keine Züge, keine KI, keine Übernahme', () => {
+    const d = room();
+    pause(d, 1, 10);
+    const g = d.game;
+    expect(d.aiDueAt).toBeNull();
+    const p = actor(g!);
+    if (p < 2) expect(() => act(d, p, { type: 'placeSetupOutpost', vertex: legalSetupOutposts(g!)[0] }, 11)).toThrow('pausiert');
+    disconnected(d, 1, 20);
+    expect(tick(d, 5 * HOUR, newMemo())).toBe(false);
+    expect(d.game).toBe(g);
+    expect(d.takeover).toEqual([]);
+  });
+
+  it('weiter geht es erst, wenn alle zurück sind, mit Countdown', () => {
+    const d = room();
+    pause(d, 0, 10);
+    disconnected(d, 1, 20);
+    expect(() => resume(d, false, HOUR)).toThrow('noch nicht alle');
+    connected(d, 1, HOUR);
+    expect(d.pause).toMatchObject({ by: 0, resumeAt: null }); // bewusste Pause endet nicht von selbst
+    resume(d, false, HOUR);
+    expect(nextWake(d)).toBe(HOUR + RESUME_COUNTDOWN_MS);
+    tick(d, HOUR + 1000, newMemo());
+    expect(d.pause).toBeTruthy();
+    tick(d, HOUR + RESUME_COUNTDOWN_MS, newMemo());
+    expect(d.pause).toBeNull();
+  });
+
+  it('ohne Fehlende weiterspielen: die KI übernimmt, bis sie zurück sind', () => {
+    const d = room();
+    pause(d, 0, 10);
+    disconnected(d, 1, 20);
+    resume(d, true, 100);
+    tick(d, 100 + RESUME_COUNTDOWN_MS, newMemo());
+    expect(d.pause).toBeNull();
+    expect(aiControls(d, 1)).toBe(true);
+    connected(d, 1, 9000);
+    expect(aiControls(d, 1)).toBe(false);
+  });
+
+  it('Countdown bricht ab, wenn jemand geht oder erneut pausiert', () => {
+    const d = room();
+    pause(d, 0, 0);
+    resume(d, false, 100);
+    disconnected(d, 1, 200);
+    expect(d.pause?.resumeAt).toBeNull();
+    connected(d, 1, 300);
+    resume(d, false, 400);
+    pause(d, 1, 500);
+    expect(d.pause).toMatchObject({ by: 1, resumeAt: null });
+  });
+
+  it('pausiert von selbst, wenn alle weg sind, und läuft weiter, wenn alle zurück sind', () => {
+    const d = room();
+    disconnected(d, 0, 0);
+    expect(d.pause ?? null).toBeNull();
+    disconnected(d, 1, 10);
+    expect(d.pause).toMatchObject({ by: null });
+    const g = d.game;
+    tick(d, HOUR, newMemo());
+    expect(d.game).toBe(g);
+    connected(d, 0, HOUR);
+    expect(d.pause?.resumeAt).toBeNull();
+    expect(missingSeats(d)).toEqual([1]);
+    connected(d, 1, HOUR + 5);
+    expect(d.pause?.resumeAt).toBe(HOUR + 5 + RESUME_COUNTDOWN_MS);
+  });
+
+  it('kurzer Aussetzer des letzten Menschen: geht ohne Countdown weiter, vertretene Plätze zählen nicht', () => {
+    const d = room();
+    disconnected(d, 1, 0);
+    tick(d, AWAY_TAKEOVER_MS, newMemo());
+    expect(d.takeover).toEqual([1]);
+    disconnected(d, 0, AWAY_TAKEOVER_MS + 100);
+    expect(d.pause).toBeTruthy();
+    connected(d, 0, AWAY_TAKEOVER_MS + 2000);
+    expect(d.pause).toBeNull();
+    expect(aiControls(d, 1)).toBe(true);
+  });
+
+  it('nicht erlaubt: kein Pausieren, aber automatische Pause bis zum ersten Rückkehrer', () => {
+    const d = room(false);
+    expect(() => pause(d, 0, 0)).toThrow('nicht erlaubt');
+    disconnected(d, 0, 0);
+    disconnected(d, 1, 10);
+    expect(d.pause).toBeTruthy();
+    connected(d, 0, HOUR);
+    const t = HOUR + RESUME_COUNTDOWN_MS;
+    tick(d, t, newMemo());
+    expect(d.pause).toBeNull();
+    expect(aiControls(d, 1)).toBe(false); // für Ben läuft die Minute neu
+    tick(d, t + AWAY_TAKEOVER_MS, newMemo());
+    expect(aiControls(d, 1)).toBe(true);
+  });
+
+  it('pausierte Räume bleiben länger gespeichert', () => {
+    const d = room();
+    expect(expired(d, ROOM_TTL_MS)).toBe(true);
+    pause(d, 0, 0);
+    expect(expired(d, ROOM_TTL_MS)).toBe(false);
+    expect(nextWake(d)).toBe(PAUSED_TTL_MS);
+    expect(expired(d, PAUSED_TTL_MS)).toBe(true);
   });
 });
