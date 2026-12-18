@@ -838,3 +838,7 @@ button:disabled:active { transform: none; }
 .pause-players li { display: flex; align-items: center; gap: 8px; padding: 6px 0; }
 .pause-name { flex: 1; text-align: left; font-weight: 600; }
 .open-game { display: flex; justify-content: space-between; align-items: center; gap: 10px; }
+
+/* ---------- Angebot: Anbieter mit Punkten ---------- */
+.offer-from { display: flex; align-items: center; gap: 8px; margin: 0 0 10px; flex-wrap: wrap; }
+.offer-vp { font-weight: 700; color: var(--accent); }

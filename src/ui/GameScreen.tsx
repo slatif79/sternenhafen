@@ -12,7 +12,7 @@ import { StartRollOverlay } from './StartRoll';
 import { atVeryStart } from '../engine/pacing';
 import { isSoundOn, setSoundEnabled } from './sound';
 import {
-  DevCardsDialog, DiscardDialog, StealDialog, TradeDialog, TradeRespondDialog, TradeResultDialog,
+  DevCardsDialog, DiscardDialog, StealDialog, TradeDialog, TradeRespondDialog, TradeResultDialog, type TradeDraft,
 } from './Dialogs';
 import { InfoCard } from './InfoCard';
 import { LogDialog, RulesDialog } from './Rules';
@@ -148,6 +148,8 @@ export function GameScreen({ game, send, seat, aiSeats = [], offlineSeats = [], 
   // Startwurf nur ganz zu Beginn zeigen (nicht nach einem Wiedereinstieg mitten im Spiel)
   const [startShown, setStartShown] = useState(() => !(game.startRoll && atVeryStart(game)));
   const [dialog, setDialog] = useState<'trade' | 'dev' | null>(null);
+  /** Abgelehntes Angebot, das im Handelsfenster weiterbearbeitet wird */
+  const [tradeDraft, setTradeDraft] = useState<TradeDraft | null>(null);
   const [soundOn, setSoundOn] = useState(() => isSoundOn());
   const toggleSound = () => setSoundOn((on) => (setSoundEnabled(!on), !on));
   const prevGame = useRef(game);
@@ -278,6 +280,11 @@ export function GameScreen({ game, send, seat, aiSeats = [], offlineSeats = [], 
     setError(err);
     if (!err && action.type === 'proposeTrade') setDialog(null);
   };
+
+  // Vorbelegung gilt nur für das nächste Öffnen des Handelsfensters
+  useEffect(() => {
+    if (dialog !== 'trade') setTradeDraft(null);
+  }, [dialog]);
 
   // Bau-Modus beenden, sobald nichts mehr davon gebaut werden kann
   useEffect(() => {
@@ -557,10 +564,19 @@ export function GameScreen({ game, send, seat, aiSeats = [], offlineSeats = [], 
         <TradeRespondDialog key={acting} game={game} offer={pending} player={acting} dispatch={dispatch} />
       )}
       {canAct && pending?.kind === 'trade' && acting === pending.from && (
-        <TradeResultDialog game={game} offer={pending} dispatch={dispatch} />
+        <TradeResultDialog
+          game={game}
+          offer={pending}
+          dispatch={dispatch}
+          onAdjust={(draft) => {
+            setTradeDraft(draft);
+            setDialog('trade');
+            dispatch({ type: 'cancelTrade' });
+          }}
+        />
       )}
       {canAct && idle && dialog === 'trade' && (
-        <TradeDialog game={game} dispatch={dispatch} onClose={() => setDialog(null)} />
+        <TradeDialog key={tradeDraft ? JSON.stringify(tradeDraft) : 'neu'} game={game} dispatch={dispatch} draft={tradeDraft} onClose={() => setDialog(null)} />
       )}
       {canAct && idle && dialog === 'dev' && (
         <DevCardsDialog game={game} dispatch={dispatch} onClose={() => setDialog(null)} />

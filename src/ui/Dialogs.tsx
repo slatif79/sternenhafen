@@ -1,7 +1,7 @@
 import { useState, type ReactNode } from 'react';
 import {
   canProposeTrade, hasCards, validTradeSides, type TradeOffer, type TradeResponse,
-  canBankTrade, canPlayDev, cardCount, DEV_CARD_INFO, emptyResources, totalCards, tradeRatio, victoryPoints,
+  canBankTrade, canPlayDev, cardCount, DEV_CARD_INFO, emptyResources, publicVictoryPoints, totalCards, tradeRatio, victoryPoints,
   type Action, type DevCardType, type GameState, type ResourceCount,
 } from '../engine/game';
 import { RESOURCES, type Resource } from '../engine/types';
@@ -243,7 +243,20 @@ export function DevCardsDialog({ game, dispatch, onClose }: { game: GameState; d
 
 // ---------- Handel: Tabs Mitspieler / Bank ----------
 
-export function TradeDialog({ game, dispatch, onClose }: { game: GameState; dispatch: (a: Action) => void; onClose: () => void }) {
+/** Ein Angebot zum Weiterbearbeiten (z. B. nachdem alle abgelehnt haben) */
+export interface TradeDraft {
+  give: Partial<ResourceCount>;
+  get: Partial<ResourceCount>;
+  to: number[];
+}
+
+export function TradeDialog({ game, dispatch, onClose, draft }: {
+  game: GameState;
+  dispatch: (a: Action) => void;
+  onClose: () => void;
+  /** Vorbelegung mit einem früheren Angebot */
+  draft?: TradeDraft | null;
+}) {
   const [tab, setTab] = useState<'players' | 'bank'>('players');
   const p = game.current;
   const others = game.players.filter((pl) => pl.id !== p).map((pl) => pl.id);
@@ -260,7 +273,10 @@ export function TradeDialog({ game, dispatch, onClose }: { game: GameState; disp
           game={game}
           player={p}
           recipients={others}
-          submitLabel="Angebot senden"
+          initialGive={draft?.give}
+          initialGet={draft?.get}
+          initialTo={draft?.to}
+          submitLabel={draft ? 'Neues Angebot senden' : 'Angebot senden'}
           disabled={!canProposeTrade(game)}
           onSubmit={(give, get, to) => dispatch({ type: 'proposeTrade', give, get, to: to ?? others })}
         />
@@ -310,7 +326,7 @@ function Stepper({ value, onChange, max, note }: {
 
 /** Angebot oder Gegenangebot zusammenstellen. `player` ist der, der gibt. */
 function TradeComposer({
-  game, player, recipients, initialGive, initialGet, submitLabel, disabled, onSubmit,
+  game, player, recipients, initialGive, initialGet, initialTo, submitLabel, disabled, onSubmit,
 }: {
   game: GameState;
   player: number;
@@ -318,13 +334,14 @@ function TradeComposer({
   recipients?: number[];
   initialGive?: Partial<ResourceCount>;
   initialGet?: Partial<ResourceCount>;
+  initialTo?: number[];
   submitLabel: string;
   disabled?: boolean;
   onSubmit: (give: Partial<ResourceCount>, get: Partial<ResourceCount>, to?: number[]) => void;
 }) {
   const [give, setGive] = useState<ResourceCount>({ ...emptyResources(), ...initialGive });
   const [get, setGet] = useState<ResourceCount>({ ...emptyResources(), ...initialGet });
-  const [to, setTo] = useState<number[]>(recipients ?? []);
+  const [to, setTo] = useState<number[]>(() => initialTo?.filter((q) => recipients?.includes(q)) ?? recipients ?? []);
   const res = game.players[player].resources;
   const ok = !disabled && validTradeSides(give, get) && hasCards(game, player, give) && (!recipients || to.length > 0);
 
@@ -384,6 +401,12 @@ export function TradeRespondDialog({ game, offer, player, dispatch }: {
 
   return (
     <Sheet title={`Angebot von ${from.name}`}>
+      <p className="offer-from">
+        <span className="dot" style={{ background: from.color }} />
+        <strong>{from.name}</strong>
+        <span className="offer-vp" title="Siegpunkte (sichtbar)">★ {publicVictoryPoints(game, offer.from)} Punkte</span>
+        <span className="muted small">· 🂠 {cardCount(from)} Karten</span>
+      </p>
       <div className="offer-box">
         <div><span className="muted">Du bekommst</span><CardsInline cards={offer.give} /></div>
         <div><span className="muted">Du gibst</span><CardsInline cards={offer.get} /></div>
@@ -401,8 +424,16 @@ export function TradeRespondDialog({ game, offer, player, dispatch }: {
 
 // ---------- Ergebnis für den Anbietenden ----------
 
-export function TradeResultDialog({ game, offer, dispatch }: { game: GameState; offer: TradeOffer; dispatch: (a: Action) => void }) {
+export function TradeResultDialog({ game, offer, dispatch, onAdjust }: {
+  game: GameState;
+  offer: TradeOffer;
+  dispatch: (a: Action) => void;
+  /** Angebot zurückziehen und mit diesen Werten neu bearbeiten */
+  onAdjust: (draft: TradeDraft) => void;
+}) {
   const p = offer.from;
+  const answers = offer.responses.filter((r) => r !== null);
+  const allDeclined = answers.length > 0 && answers.every((r) => r !== 'open' && r.type === 'decline');
   return (
     <Sheet title="Antworten auf dein Angebot">
       <div className="offer-box">
@@ -440,6 +471,14 @@ export function TradeResultDialog({ game, offer, dispatch }: { game: GameState; 
           );
         })}
       </div>
+      {allDeclined && (
+        <button
+          className="primary wide"
+          onClick={() => onAdjust({ give: offer.give, get: offer.get, to: offer.responses.flatMap((r, q) => (r !== null ? [q] : [])) })}
+        >
+          ✎ Angebot anpassen
+        </button>
+      )}
       <button className="wide" onClick={() => dispatch({ type: 'cancelTrade' })}>
         {offer.responses.some((r) => r && r !== 'open' && r.type !== 'decline') ? 'Doch nicht handeln' : 'Schließen'}
       </button>
