@@ -449,7 +449,10 @@ export function TradeResultDialog({ game, offer, dispatch, onAdjust }: {
             <div key={q} className="response-row">
               <span className="dot" style={{ background: pl.color }} />
               <div className="response-text">
-                <strong>{pl.name}</strong>
+                <span>
+                  <strong>{pl.name}</strong>{' '}
+                  <span className="offer-vp small" title="Siegpunkte (sichtbar)">★ {publicVictoryPoints(game, q)} Punkte</span>
+                </span>
                 {r.type === 'accept' && <span className="ok">nimmt an</span>}
                 {r.type === 'decline' && <span className="muted">lehnt ab</span>}
                 {r.type === 'counter' && (
